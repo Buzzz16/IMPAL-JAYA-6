@@ -2,36 +2,95 @@ import { Router } from 'express';
 import {
   getMonitoringAQI,
   simpanDataAQI,
-  getDaftarRekomendasiAdmin,
-  updateRekomendasiAdmin,
   getAntreanModerasi,
   updateStatusModerasi,
   hapusPostModerasi,
-  getDaftarEdukasiAdmin,
-  simpanAtauUbahEdukasiAdmin,
-  hapusEdukasiAdmin,
 } from './admin.controller.js';
-import { optionalToken } from '../../middleware/authMiddleware.js';
+import {
+  getDashboardAdmin,
+  getProfilAdmin,
+  updateProfilAdmin,
+  getAuditLogs,
+  getDaftarLaporan,
+  getDetailLaporan,
+  updateStatusLaporan,
+  getKomunitasPosts,
+  getDetailKomunitasPost,
+  moderasiKomunitasPost,
+  getAqiLive,
+  getDaftarAqi,
+  getDetailAqi,
+  buatDataAqi,
+  ubahDataAqi,
+  hapusDataAqi,
+  getDaftarRekomendasi,
+  getDetailRekomendasi,
+  buatRekomendasi,
+  ubahRekomendasi,
+  hapusRekomendasi,
+  getDaftarEdukasi,
+  getDetailEdukasi,
+  buatEdukasi,
+  ubahEdukasi,
+  ubahStatusEdukasi,
+  hapusEdukasi,
+} from './admin.extra.controller.js';
+import { verifyToken, requireAdmin } from '../../middleware/authMiddleware.js';
 
 const router = Router();
 
+// Semua endpoint admin wajib login dan berperan ADMIN
+router.use(verifyToken, requireAdmin);
+
+// Dashboard Admin
+router.get('/dashboard', getDashboardAdmin);
+
 // UC-12: Monitoring Data AQI
-router.get('/aqi-monitor', optionalToken, getMonitoringAQI);
-router.post('/aqi-monitor', optionalToken, simpanDataAQI);
+router.get('/aqi-monitor', getMonitoringAQI);
+router.post('/aqi-monitor', simpanDataAQI);
+router.get('/aqi/live', getAqiLive); // harus sebelum /aqi/:id
+router.get('/aqi', getDaftarAqi);
+router.post('/aqi', buatDataAqi);
+router.get('/aqi/:id', getDetailAqi);
+router.put('/aqi/:id', ubahDataAqi);
+router.delete('/aqi/:id', hapusDataAqi);
 
 // UC-13: Kelola Rekomendasi Kesehatan
-router.get('/rekomendasi', optionalToken, getDaftarRekomendasiAdmin);
-router.put('/rekomendasi/:id', optionalToken, updateRekomendasiAdmin);
+router.get('/rekomendasi', getDaftarRekomendasi);
+router.post('/rekomendasi', buatRekomendasi);
+router.get('/rekomendasi/:id', getDetailRekomendasi);
+router.put('/rekomendasi/:id', ubahRekomendasi);
+router.delete('/rekomendasi/:id', hapusRekomendasi);
 
 // UC-14: Moderasi Konten Komunitas
-router.get('/moderasi', optionalToken, getAntreanModerasi);
-router.patch('/moderasi/:id', optionalToken, updateStatusModerasi);
-router.delete('/moderasi/:id', optionalToken, hapusPostModerasi);
+router.get('/moderasi', getAntreanModerasi);
+router.patch('/moderasi/:id', updateStatusModerasi);
+router.delete('/moderasi/:id', hapusPostModerasi);
 
-// UC-15: Bagikan Dan Ubah Konten Edukasi
-router.get('/edukasi', optionalToken, getDaftarEdukasiAdmin);
-router.post('/edukasi', optionalToken, simpanAtauUbahEdukasiAdmin);
-router.put('/edukasi', optionalToken, simpanAtauUbahEdukasiAdmin);
-router.delete('/edukasi/:id', optionalToken, hapusEdukasiAdmin);
+router.get('/komunitas/posts', getKomunitasPosts);
+router.get('/komunitas/posts/:id', getDetailKomunitasPost);
+router.patch('/komunitas/posts/:id', moderasiKomunitasPost);
+router.patch('/komunitas/posts/:id/moderasi', moderasiKomunitasPost);
+router.post('/komunitas/posts/:id/moderasi', moderasiKomunitasPost);
+
+// UC-14: Verifikasi Laporan Polusi
+router.get('/laporan', getDaftarLaporan);
+router.get('/laporan/:id', getDetailLaporan);
+router.patch('/laporan/:id', updateStatusLaporan);
+router.patch('/laporan/:id/verifikasi', updateStatusLaporan);
+router.post('/laporan/:id/verifikasi', updateStatusLaporan);
+
+// UC-15: Konten Edukasi
+router.get('/edukasi', getDaftarEdukasi);
+router.post('/edukasi', buatEdukasi);
+router.get('/edukasi/:id', getDetailEdukasi);
+router.put('/edukasi/:id', ubahEdukasi);
+router.patch('/edukasi/:id/status', ubahStatusEdukasi);
+router.delete('/edukasi/:id', hapusEdukasi);
+
+// Profil Admin & Audit Log
+router.get('/profil', getProfilAdmin);
+router.put('/profil', updateProfilAdmin);
+router.get('/audit-logs', getAuditLogs);
 
 export default router;

@@ -75,6 +75,7 @@ function fillAdminCredentials() {
 function navigate(next) {
   resetTransientState();
   nameInput.value = '';
+  emailInput.value = '';
   passwordInput.value = '';
   confirmPasswordInput.value = '';
   emit('navigate', next);
@@ -139,6 +140,16 @@ watch(
   () => [props.mode, googleProfileStep.value],
   () => {
     nextTick(initGoogleButton);
+  }
+);
+
+watch(
+  () => props.mode,
+  (mode, previousMode) => {
+    if (mode === 'login' && previousMode !== 'login') {
+      emailInput.value = '';
+      passwordInput.value = '';
+    }
   }
 );
 
@@ -379,7 +390,7 @@ async function handleSubmit() {
           </div>
         </div>
 
-        <form :key="`${mode}-${googleProfileStep}-${otpSent}`" @submit.prevent="handleSubmit">
+        <form :key="`${mode}-${googleProfileStep}-${otpSent}`" autocomplete="off" @submit.prevent="handleSubmit">
           <!-- FORM KHUSUS LENGKAPI PROFIL GOOGLE (EMAIL OTOMATIS TERISI & TERKUNCI) -->
           <template v-if="googleProfileStep">
             <div v-if="googleAvatarPreview" class="mb-4 flex items-center gap-3 border border-[#aeb9ae] bg-[#f0f2e8] p-3">
@@ -462,7 +473,7 @@ async function handleSubmit() {
                 v-model="emailInput"
                 name="email"
                 type="email"
-                autocomplete="email"
+                autocomplete="off"
                 placeholder="nama@gmail.com"
                 :readonly="otpSent"
                 required
@@ -504,7 +515,7 @@ async function handleSubmit() {
                   v-model="passwordInput"
                   name="password"
                   :type="visible ? 'text' : 'password'"
-                  :autocomplete="isRegister || isForgot ? 'new-password' : 'current-password'"
+                  autocomplete="new-password"
                   :placeholder="isRegister || isForgot ? 'Minimal 6 karakter' : 'Masukkan kata sandi'"
                   minlength="6"
                   required

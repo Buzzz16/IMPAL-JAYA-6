@@ -20,6 +20,7 @@ import { CITY_COORDINATES, AVAILABLE_CITIES, findNearestSupportedCity, findNeare
 import HomeHealthCard from './features/health/HomeHealthCard.vue';
 import HealthRecommendations from './features/health/HealthRecommendations.vue';
 import HomeEducationSection from './features/education/HomeEducationSection.vue';
+import FaqSection from './features/faq/FaqSection.vue';
 import ArticleQuickModal from './features/education/ArticleQuickModal.vue';
 import EducationPage from './features/education/EducationPage.vue';
 import { initialLessons } from './features/education/educationData';
@@ -290,7 +291,7 @@ const pm25 = computed(() => {
   if (activeNearestStation.value && activeNearestStation.value.pm25 != null) {
     return activeNearestStation.value.pm25;
   }
-  return realtimeData.value?.pm25 ?? 23.0;
+  return realtimeData.value?.pm25 ?? null;
 });
 const updatedAt = computed(() => realtimeData.value?.updatedAt ?? '11.00 WITA');
 const cityProvince = computed(
@@ -1110,6 +1111,7 @@ onBeforeUnmount(() => {
               "
               @select-article="article = $event"
             />
+            <FaqSection />
           </template>
 
           <ProfileView

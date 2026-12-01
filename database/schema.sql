@@ -77,6 +77,22 @@ CREATE TABLE data_aqi (
 
 CREATE INDEX idx_data_aqi_lokasi_waktu ON data_aqi(nama_lokasi, waktu_ukur DESC);
 
+-- FAQ komunitas (konten bantuan untuk pengguna PoluSee)
+CREATE TABLE faq_komunitas (
+    id_faq BIGSERIAL PRIMARY KEY,
+    pertanyaan VARCHAR(250) NOT NULL,
+    jawaban TEXT NOT NULL,
+    kategori VARCHAR(80) NOT NULL DEFAULT 'Umum',
+    status_publikasi VARCHAR(20) NOT NULL DEFAULT 'DRAFT'
+      CHECK (status_publikasi IN ('DRAFT', 'PUBLISHED')),
+    urutan INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX idx_faq_komunitas_public
+  ON faq_komunitas(status_publikasi, urutan, updated_at DESC);
+
 -- 5. Tabel Entitas: rekomendasi_kesehatan (Rule-Based Engine Bab 4.5 SKPL)
 CREATE TABLE rekomendasi_kesehatan (
     id_rekomendasi SERIAL PRIMARY KEY,

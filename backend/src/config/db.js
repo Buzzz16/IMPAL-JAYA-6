@@ -160,3 +160,27 @@ export async function query(text, params) {
 
   return result;
 }
+
+// Menjalankan beberapa query dalam satu transaksi (BEGIN / COMMIT / ROLLBACK).
+// Dipakai admin.service.js, misalnya saat update profil, moderasi, dan verifikasi laporan.
+export async function withTransaction(callback) {
+  const client = await pool.connect();
+  const txQuery = (text, params) => client.query(text, params);
+  txQuery.query = txQuery; // jaga-jaga kalau repository memanggil executor.query(...)
+
+  try {
+    await client.query('BEGIN');
+    const result = await callback(txQuery);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // abaikan error rollback, lempar error aslinya
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
+}

@@ -24,6 +24,8 @@ import edukasiRoutes from './src/modules/edukasi/edukasi.routes.js';
 import komunitasRoutes from './src/modules/komunitas/komunitas.routes.js';
 import profilRoutes from './src/modules/profil/profil.routes.js';
 import adminRoutes from './src/modules/admin/admin.routes.js';
+import faqRoutes from './src/modules/faq/faq.routes.js';
+import adminFaqRoutes from './src/modules/faq/faq.admin.routes.js';
 import { startAqiPeriodicLogger } from './src/services/iqairService.js';
 import { serverCache } from './src/utils/serverCache.js';
 import { query, getDbEgressStats } from './src/config/db.js';
@@ -257,6 +259,8 @@ app.use('/api/rekomendasi', rekomendasiRoutes);
 app.use('/api/edukasi', edukasiRoutes);
 app.use('/api/komunitas', komunitasRoutes);
 app.use('/api/profile', profilRoutes);
+app.use('/api/faq', faqRoutes);
+app.use('/api/admin/faq', adminFaqRoutes);
 app.use('/api/admin', adminRoutes);
 // SPA Fallback: Arahkan seluruh rute browser (non-API) langsung ke frontend Vue (index.html)
 app.use((req, res, next) => {

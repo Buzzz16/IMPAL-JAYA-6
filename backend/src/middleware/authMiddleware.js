@@ -80,3 +80,5 @@ export function requireDeveloper(req, res, next) {
   req.user = check.user;
   return next();
 }
+
+export function invalidateAdminAuthCache(_idAdmin) {}

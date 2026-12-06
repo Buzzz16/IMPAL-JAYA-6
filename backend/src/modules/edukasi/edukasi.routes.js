@@ -5,13 +5,13 @@ import {
   tambahUlasanEdukasi,
   editUlasanEdukasi,
 } from './edukasi.controller.js';
-import { optionalToken } from '../../middleware/authMiddleware.js';
+import { optionalToken, verifyToken } from '../../middleware/authMiddleware.js';
 
 const router = Router();
 
 router.get('/', optionalToken, getDaftarEdukasi);
 router.get('/:id_konten', optionalToken, getDetailEdukasi);
-router.post('/:id_konten/ulasan', optionalToken, tambahUlasanEdukasi);
-router.put('/ulasan/:id_ulasan', optionalToken, editUlasanEdukasi);
+router.post('/:id_konten/ulasan', verifyToken, tambahUlasanEdukasi);
+router.put('/ulasan/:id_ulasan', verifyToken, editUlasanEdukasi);
 
 export default router;

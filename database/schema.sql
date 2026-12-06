@@ -9,6 +9,10 @@
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
 -- Pembersihan tabel jika dijalankan ulang
+DROP TABLE IF EXISTS admin_audit_logs CASCADE;
+DROP TABLE IF EXISTS komentar_post CASCADE;
+DROP TABLE IF EXISTS faq_komunitas CASCADE;
+DROP TABLE IF EXISTS riwayat_aqi_log CASCADE;
 DROP TABLE IF EXISTS laporan_polusi CASCADE;
 DROP TABLE IF EXISTS post_komunitas CASCADE;
 DROP TABLE IF EXISTS ulasan_edukasi CASCADE;
@@ -45,11 +49,14 @@ CREATE TABLE akun (
 -- 2. Tabel Aktor: users (Relasi 1-to-1 dengan tabel akun)
 CREATE TABLE users (
     id_akun UUID PRIMARY KEY REFERENCES akun(id_akun) ON DELETE CASCADE,
+    username VARCHAR(60),
+    umur INTEGER DEFAULT 25,
+    peringatan_aqi_100 BOOLEAN DEFAULT FALSE,
     lokasi_default VARCHAR(100) NOT NULL DEFAULT 'Samarinda',
     latitude DECIMAL(9,6) DEFAULT -0.502200,
     longitude DECIMAL(9,6) DEFAULT 117.153600,
     kategori_rentan VARCHAR(50) DEFAULT 'Umum',
-    foto_profil VARCHAR(255)
+    foto_profil TEXT
 );
 
 -- 3. Tabel Aktor: admins (Relasi 1-to-1 dengan tabel akun)
@@ -72,10 +79,31 @@ CREATE TABLE data_aqi (
     pm10 DECIMAL(6,2) NOT NULL DEFAULT 0,
     co DECIMAL(6,2) DEFAULT 0,
     o3 DECIMAL(6,2) DEFAULT 0,
+    sumber_data VARCHAR(40) NOT NULL DEFAULT 'ADMIN_INPUT',
+    id_admin UUID REFERENCES admins(id_akun) ON DELETE SET NULL,
+    updated_by UUID REFERENCES admins(id_akun) ON DELETE SET NULL,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     waktu_ukur TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX idx_data_aqi_lokasi_waktu ON data_aqi(nama_lokasi, waktu_ukur DESC);
+CREATE INDEX idx_data_aqi_kategori ON data_aqi(kategori_level);
+CREATE INDEX idx_data_aqi_sumber ON data_aqi(sumber_data);
+
+-- 4b. Tabel Riwayat Log AQI Per Jam
+CREATE TABLE riwayat_aqi_log (
+    id_log SERIAL PRIMARY KEY,
+    lokasi VARCHAR(100) NOT NULL,
+    nilai_aqi INTEGER NOT NULL CHECK (nilai_aqi BETWEEN 0 AND 500),
+    pm25 DECIMAL(6,2),
+    pm10 DECIMAL(6,2),
+    suhu DECIMAL(5,2),
+    kelembaban DECIMAL(5,2),
+    kategori VARCHAR(50),
+    waktu_catat TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX idx_riwayat_aqi_lokasi_waktu ON riwayat_aqi_log(lokasi, waktu_catat DESC);
 
 -- FAQ komunitas (konten bantuan untuk pengguna PoluSee)
 CREATE TABLE faq_komunitas (
@@ -112,12 +140,19 @@ CREATE TABLE konten_edukasi (
     id_konten SERIAL PRIMARY KEY,
     judul_konten VARCHAR(150) NOT NULL,
     kategori_topik VARCHAR(60) NOT NULL,
+    ringkasan TEXT,
     isi_materi TEXT NOT NULL,
-    media_url VARCHAR(255),
+    estimasi_menit INTEGER DEFAULT 4,
+    target_pembaca VARCHAR(60) DEFAULT 'Semua orang',
+    media_url TEXT,
     status_publikasi status_publikasi_enum NOT NULL DEFAULT 'PUBLISHED',
     id_admin UUID REFERENCES admins(id_akun) ON DELETE SET NULL,
+    updated_by UUID REFERENCES admins(id_akun) ON DELETE SET NULL,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     published_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX idx_konten_edukasi_status ON konten_edukasi(status_publikasi, published_at DESC);
 
 -- 7. Tabel Entitas: ulasan_edukasi (Ulasan & Edit Ulasan oleh User: UC-06 & UC-07)
 CREATE TABLE ulasan_edukasi (
@@ -137,12 +172,19 @@ CREATE TABLE post_komunitas (
     id_user UUID NOT NULL REFERENCES users(id_akun) ON DELETE CASCADE,
     judul_post VARCHAR(150) NOT NULL,
     isi_konten TEXT NOT NULL,
-    media_lampiran VARCHAR(255),
+    lokasi_post VARCHAR(150),
+    media_lampiran TEXT,
     jumlah_like INTEGER NOT NULL DEFAULT 0,
     liked_by TEXT[] NOT NULL DEFAULT '{}',
     status_moderasi status_moderasi_enum NOT NULL DEFAULT 'AKTIF',
+    moderated_by UUID REFERENCES admins(id_akun) ON DELETE SET NULL,
+    moderated_at TIMESTAMP,
+    catatan_moderasi TEXT,
+    status_moderasi_sebelumnya VARCHAR(30),
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX idx_post_komunitas_status_moderasi ON post_komunitas(status_moderasi, created_at DESC);
 
 -- 9. Tabel Entitas: laporan_polusi (Lapor Kejadian Polusi: UC-09 & UC-14)
 CREATE TABLE laporan_polusi (
@@ -155,10 +197,16 @@ CREATE TABLE laporan_polusi (
     alamat_lokasi VARCHAR(150) NOT NULL,
     latitude DECIMAL(9,6),
     longitude DECIMAL(9,6),
-    url_foto_bukti VARCHAR(255),
+    url_foto_bukti TEXT,
     status_verifikasi status_verifikasi_enum NOT NULL DEFAULT 'PENDING',
+    verified_by UUID REFERENCES admins(id_akun) ON DELETE SET NULL,
+    verified_at TIMESTAMP,
+    catatan_verifikasi TEXT,
+    status_verifikasi_sebelumnya VARCHAR(30),
     waktu_lapor TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX idx_laporan_polusi_status_verifikasi ON laporan_polusi(status_verifikasi, waktu_lapor DESC);
 
 -- 10. Tabel Entitas: komentar_post (Komentar pada Post Komunitas / Laporan)
 CREATE TABLE komentar_post (
@@ -170,4 +218,23 @@ CREATE TABLE komentar_post (
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_komentar_post_id ON komentar_post (id_post);
+
+-- 11. Tabel Entitas: admin_audit_logs (Jejak Audit Aktivitas Admin)
+CREATE TABLE admin_audit_logs (
+    id_audit SERIAL PRIMARY KEY,
+    id_admin UUID REFERENCES admins(id_akun) ON DELETE SET NULL,
+    nama_admin VARCHAR(100),
+    email_admin VARCHAR(120),
+    jenis_aktivitas VARCHAR(80) NOT NULL,
+    modul VARCHAR(50) NOT NULL,
+    entitas_id VARCHAR(80),
+    deskripsi_aktivitas TEXT NOT NULL,
+    detail_perubahan JSONB DEFAULT '{}'::jsonb,
+    status_keberhasilan VARCHAR(20) NOT NULL DEFAULT 'BERHASIL',
+    ip_address VARCHAR(64),
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_admin_audit_logs_waktu ON admin_audit_logs(created_at DESC);
+CREATE INDEX idx_admin_audit_logs_modul ON admin_audit_logs(modul, created_at DESC);
+CREATE INDEX idx_admin_audit_logs_admin ON admin_audit_logs(id_admin, created_at DESC);
 

@@ -7,7 +7,7 @@
  * serta menampilkan seluruh riwayat audit aktivitas Admin.
  * ============================================================================
  */
-import { ref, reactive, onMounted } from 'vue';
+import { ref, reactive, onMounted, onBeforeUnmount } from 'vue';
 import AppIcon from '../../../components/common/AppIcon.vue';
 import { fetchAdminProfil, updateAdminProfil, fetchAdminAuditLogs } from '../adminApi';
 import { userProfileStore } from '../../auth/authStore';
@@ -158,10 +158,23 @@ function getModulBadge(modul) {
   return 'bg-[#f0f2e8] text-[#263b3e] border-[#aeb9ae]';
 }
 
+let auditSearchTimer = null;
+
+function debouncedLoadAuditLogs() {
+  if (auditSearchTimer) clearTimeout(auditSearchTimer);
+  auditSearchTimer = setTimeout(() => {
+    loadAuditLogs();
+  }, 300);
+}
+
 onMounted(async () => {
   logFilters.modul = 'SEMUA';
   logFilters.search = '';
   await Promise.all([loadProfile(), loadAuditLogs()]);
+});
+
+onBeforeUnmount(() => {
+  if (auditSearchTimer) clearTimeout(auditSearchTimer);
 });
 </script>
 
@@ -361,7 +374,7 @@ onMounted(async () => {
             type="search"
             placeholder="Cari deskripsi aktivitas, tiket, atau nama Admin..."
             class="border border-[#aeb9ae] bg-[#f8f8f1] px-3 py-2 text-xs text-[#263b3e]"
-            @input="loadAuditLogs"
+            @input="debouncedLoadAuditLogs"
           />
         </label>
         <label class="flex flex-col gap-1 text-xs font-semibold text-[#263b3e]">

@@ -143,7 +143,7 @@ onMounted(loadItems);
         <button type="button" class="plain" @click="editorOpen = false">Tutup</button>
       </div>
       <label>Judul materi
-        <input v-model="form.judul" maxlength="160" required />
+        <input v-model="form.judul" maxlength="150" required />
       </label>
       <label>Kategori
         <select v-model="form.kategori">

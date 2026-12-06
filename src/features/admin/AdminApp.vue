@@ -1,12 +1,14 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
-import { fetchAdminDashboard } from './adminApi';
+import { fetchAdminDashboard, fetchAdminProfil } from './adminApi';
+import { userProfileStore } from '../auth/authStore';
+import AdminToast from './components/AdminToast.vue';
 import AdminDashboardView from './views/AdminDashboardView.vue';
 import AdminAqiMonitorView from './views/AdminAqiMonitorView.vue';
 import AdminHealthRulesView from './views/AdminHealthRulesView.vue';
 import AdminModerationView from './views/AdminModerationView.vue';
+import AdminEducationView from './views/AdminEducationView.vue';
 import FaqAdmin from './views/FaqAdmin.vue';
-import LearningContentAdmin from './views/LearningContentAdmin.vue';
 import AdminProfileView from './views/AdminProfileView.vue';
 
 const props = defineProps({
@@ -15,7 +17,7 @@ const props = defineProps({
   initialPage: { type: String, default: 'dashboard' },
 });
 
-const emit = defineEmits(['delete-report', 'update-lessons', 'exit']);
+const emit = defineEmits(['delete-report', 'update-lessons', 'moderation-updated', 'exit']);
 
 const MENU = [
   { key: 'dashboard', label: 'Dashboard', path: '/admin' },
@@ -42,9 +44,36 @@ function pageFromPath() {
 }
 
 const page = ref(pageFromPath());
-const adminName = ref('Admin PoluSee');
-const notice = ref('');
+const adminName = ref(userProfileStore.nama_lengkap || 'Admin PoluSee');
+const toasts = ref([]);
 const menuOpen = ref(false);
+let toastCounter = 0;
+const toastTimers = new Map();
+
+function dismissToast(id) {
+  const timer = toastTimers.get(id);
+  if (timer) {
+    clearTimeout(timer);
+    toastTimers.delete(id);
+  }
+  toasts.value = toasts.value.filter((t) => t.id !== id);
+}
+
+function pushToast(payload) {
+  if (!payload?.message) return;
+  const id = `toast-${Date.now()}-${++toastCounter}`;
+  toasts.value = [
+    ...toasts.value.slice(-3),
+    {
+      id,
+      type: payload.type || 'success',
+      title: payload.title || '',
+      message: payload.message,
+    },
+  ];
+  const timer = setTimeout(() => dismissToast(id), 4500);
+  toastTimers.set(id, timer);
+}
 
 const dashboard = ref(null);
 const dashboardLoading = ref(false);
@@ -63,10 +92,21 @@ async function loadDashboard() {
   }
 }
 
+async function syncAdminIdentity() {
+  try {
+    const res = await fetchAdminProfil();
+    const prof = res?.data?.profil ?? res?.profil ?? res?.data ?? res;
+    if (prof?.nama_lengkap) {
+      adminName.value = prof.nama_lengkap;
+    }
+  } catch {
+    // Tetap gunakan nama dari authStore
+  }
+}
+
 function navigate(target) {
   const item = MENU.find((m) => m.key === target) || MENU[0];
   page.value = item.key;
-  notice.value = '';
   menuOpen.value = false;
   window.scrollTo(0, 0);
   if (window.location.pathname !== item.path) {
@@ -76,7 +116,6 @@ function navigate(target) {
 
 function handlePopState() {
   page.value = pageFromPath();
-  notice.value = '';
 }
 
 watch(page, (val) => {
@@ -86,14 +125,25 @@ watch(page, (val) => {
 onMounted(() => {
   window.addEventListener('popstate', handlePopState);
   loadDashboard();
+  syncAdminIdentity();
 });
-onBeforeUnmount(() => window.removeEventListener('popstate', handlePopState));
+onBeforeUnmount(() => {
+  window.removeEventListener('popstate', handlePopState);
+  for (const timer of toastTimers.values()) {
+    clearTimeout(timer);
+  }
+  toastTimers.clear();
+});
 
 function handleNotify(payload) {
-  if (payload?.message) notice.value = payload.message;
+  pushToast(payload);
 }
 function handleEducationUpdated(list) {
   if (Array.isArray(list)) emit('update-lessons', list);
+}
+function handleModerationUpdated() {
+  loadDashboard();
+  emit('moderation-updated');
 }
 function handleProfileUpdated(profile) {
   if (profile?.nama_lengkap) adminName.value = profile.nama_lengkap;
@@ -140,7 +190,7 @@ const pageTitle = computed(() => MENU.find((m) => m.key === page.value)?.label |
       </header>
 
       <main class="adm-content">
-        <div v-if="notice" class="article-note" role="status">{{ notice }}</div>
+        <AdminToast :toasts="toasts" @dismiss="dismissToast" />
 
         <AdminDashboardView
           v-if="page === 'dashboard'"
@@ -162,16 +212,17 @@ const pageTitle = computed(() => MENU.find((m) => m.key === page.value)?.label |
         />
         <AdminModerationView
           v-else-if="page === 'komunitas' || page === 'laporan'"
-          :key="page"
           :active-section="page"
           @switch-section="navigate"
           @notify="handleNotify"
-          @moderation-updated="loadDashboard"
+          @moderation-updated="handleModerationUpdated"
         />
-        <LearningContentAdmin
+        <AdminEducationView
           v-else-if="page === 'edukasi'"
+          @notify="handleNotify"
+          @education-updated="handleEducationUpdated"
         />
-        <FaqAdmin v-else-if="page === 'faq'" />
+        <FaqAdmin v-else-if="page === 'faq'" @notify="handleNotify" />
         <AdminProfileView
           v-else-if="page === 'profil'"
           @notify="handleNotify"

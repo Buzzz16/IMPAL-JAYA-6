@@ -9,7 +9,7 @@
  * Mencatat moderated_by, moderated_at, verified_by, verified_at, dan riwayat audit.
  * ============================================================================
  */
-import { ref, reactive, watch, onMounted } from 'vue';
+import { ref, reactive, watch, onMounted, onBeforeUnmount } from 'vue';
 import AppIcon from '../../../components/common/AppIcon.vue';
 import OpenStreetMapCanvas from '../../../components/common/OpenStreetMapCanvas.vue';
 import AdminConfirmDialog from '../components/AdminConfirmDialog.vue';
@@ -350,8 +350,30 @@ function formatDateTime(ts) {
   });
 }
 
+let postSearchTimer = null;
+let reportSearchTimer = null;
+
+function debouncedLoadPosts() {
+  if (postSearchTimer) clearTimeout(postSearchTimer);
+  postSearchTimer = setTimeout(() => {
+    loadPosts();
+  }, 300);
+}
+
+function debouncedLoadReports() {
+  if (reportSearchTimer) clearTimeout(reportSearchTimer);
+  reportSearchTimer = setTimeout(() => {
+    loadReports();
+  }, 300);
+}
+
 onMounted(async () => {
   await Promise.all([loadPosts(), loadReports()]);
+});
+
+onBeforeUnmount(() => {
+  if (postSearchTimer) clearTimeout(postSearchTimer);
+  if (reportSearchTimer) clearTimeout(reportSearchTimer);
 });
 </script>
 
@@ -414,7 +436,7 @@ onMounted(async () => {
             type="search"
             placeholder="Cari judul, isi konten, nama pengguna, atau lokasi..."
             class="border border-[#aeb9ae] bg-[#f8f8f1] px-3 py-2 text-xs text-[#263b3e]"
-            @input="loadPosts"
+            @input="debouncedLoadPosts"
           />
         </label>
         <label class="flex flex-col gap-1 text-xs font-semibold text-[#263b3e]">
@@ -603,7 +625,7 @@ onMounted(async () => {
             type="search"
             placeholder="Contoh: POL-2025, #TKT, Sungai Karang Mumus..."
             class="border border-[#aeb9ae] bg-[#f8f8f1] px-3 py-2 text-xs text-[#263b3e]"
-            @input="loadReports"
+            @input="debouncedLoadReports"
           />
         </label>
         <label class="flex flex-col gap-1 text-xs font-semibold text-[#263b3e]">

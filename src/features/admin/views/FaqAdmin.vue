@@ -1,10 +1,15 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import { apiRequest } from '../../../services/apiClient';
+import AdminConfirmDialog from '../components/AdminConfirmDialog.vue';
+
+const emit = defineEmits(['notify']);
 
 const faqs = ref([]);
 const loading = ref(false);
 const saving = ref(false);
+const deleting = ref(false);
+const deleteTarget = ref(null);
 const error = ref('');
 const notice = ref('');
 const search = ref('');
@@ -90,12 +95,14 @@ async function saveFaq() {
         body: JSON.stringify(payload),
       });
       notice.value = 'FAQ berhasil diperbarui.';
+      emit('notify', { type: 'success', title: 'FAQ Diperbarui', message: 'FAQ berhasil diperbarui.' });
     } else {
       await apiRequest('/admin/faq', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
       notice.value = 'FAQ berhasil ditambahkan.';
+      emit('notify', { type: 'success', title: 'FAQ Ditambahkan', message: 'FAQ berhasil ditambahkan.' });
     }
     editorOpen.value = false;
     await loadFaqs();
@@ -106,17 +113,28 @@ async function saveFaq() {
   }
 }
 
-async function removeFaq(item) {
-  const confirmed = window.confirm(`Hapus FAQ "${item.pertanyaan}"?`);
-  if (!confirmed) return;
+function promptRemoveFaq(item) {
+  deleteTarget.value = item;
+  error.value = '';
+  notice.value = '';
+}
+
+async function confirmRemoveFaq() {
+  if (!deleteTarget.value) return;
+  deleting.value = true;
   error.value = '';
   notice.value = '';
   try {
-    await apiRequest(`/admin/faq/${item.id_faq}`, { method: 'DELETE' });
+    await apiRequest(`/admin/faq/${deleteTarget.value.id_faq}`, { method: 'DELETE' });
     notice.value = 'FAQ berhasil dihapus.';
+    emit('notify', { type: 'success', title: 'FAQ Dihapus', message: 'FAQ berhasil dihapus.' });
+    deleteTarget.value = null;
     await loadFaqs();
   } catch (err) {
     error.value = err.message || 'FAQ gagal dihapus.';
+    emit('notify', { type: 'error', title: 'Gagal Menghapus FAQ', message: error.value });
+  } finally {
+    deleting.value = false;
   }
 }
 
@@ -208,10 +226,22 @@ onMounted(loadFaqs);
         </div>
         <div class="item-actions">
           <button class="secondary" @click="openEdit(item)">Edit</button>
-          <button class="danger" @click="removeFaq(item)">Hapus</button>
+          <button class="danger" @click="promptRemoveFaq(item)">Hapus</button>
         </div>
       </article>
     </div>
+
+    <AdminConfirmDialog
+      :open="Boolean(deleteTarget)"
+      eyebrow="HAPUS FAQ KOMUNITAS"
+      title="Hapus pertanyaan FAQ ini?"
+      :message="deleteTarget ? `FAQ &quot;${deleteTarget.pertanyaan}&quot; akan dihapus permanen.` : ''"
+      confirm-label="Ya, Hapus FAQ"
+      danger
+      :loading="deleting"
+      @confirm="confirmRemoveFaq"
+      @cancel="deleteTarget = null"
+    />
   </section>
 </template>
 

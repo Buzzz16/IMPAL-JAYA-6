@@ -10,6 +10,7 @@
 import { ref, reactive, computed, onMounted } from 'vue';
 import AppIcon from '../../../components/common/AppIcon.vue';
 import AdminConfirmDialog from '../components/AdminConfirmDialog.vue';
+import { cleanEducationText } from '../../education/educationVisuals';
 import {
   fetchAdminEdukasi,
   createAdminEdukasi,
@@ -112,8 +113,29 @@ async function loadEdukasi() {
   loadError.value = '';
   try {
     const res = await fetchAdminEdukasi();
-    items.value = Array.isArray(res?.data) ? res.data : (res?.data?.items ?? res?.list_edukasi ?? []);
-    emit('education-updated', items.value);
+    const rawList = Array.isArray(res?.data) ? res.data : (res?.data?.items ?? res?.list_edukasi ?? []);
+    items.value = rawList.map(normalizeEdukasiItem);
+    const publishedForUser = items.value
+      .filter((item) => item.status_publikasi === 'PUBLISHED')
+      .map((item) => {
+        const cleanBody = cleanEducationText(item.isi_materi || '');
+        const sections = cleanBody
+          .split(/\n{2,}|\r?\n/)
+          .map((p) => p.trim())
+          .filter(Boolean);
+        const cleanSummary = cleanEducationText(item.ringkasan || '').trim().replace(/\n+/g, ' ');
+        return {
+          id: item.id_konten,
+          title: item.judul_konten,
+          topic: item.kategori_topik,
+          summary: cleanSummary || sections[0] || '',
+          sections,
+          cover: item.media_url || '',
+          minutes: item.estimasi_menit || 4,
+          audience: item.target_pembaca || 'Semua orang',
+        };
+      });
+    emit('education-updated', publishedForUser);
   } catch (err) {
     loadError.value = err.message || 'Gagal memuat daftar konten edukasi.';
   } finally {

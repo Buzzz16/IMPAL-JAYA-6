@@ -58,18 +58,32 @@ app.set('trust proxy', 1);
 
 const allowedOrigins = getAllowedCorsOrigins();
 app.use(
-  cors({
-    origin(origin, callback) {
-      // Izinkan request same-origin / curl / server-to-server (tanpa Origin) atau origin terverifikasi
-      if (!origin || allowedOrigins.has(origin)) {
-        return callback(null, true);
+  cors((req, callback) => {
+    const origin = String(req.headers.origin || '').trim().replace(/\/+$/, '');
+    const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+
+    let isSameHostOrigin = false;
+    if (origin && reqHost) {
+      try {
+        isSameHostOrigin = new URL(origin).host.toLowerCase() === reqHost;
+      } catch {
+        isSameHostOrigin = false;
       }
-      if (!isProductionEnv() && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
-        return callback(null, true);
-      }
-      return callback(new Error('Origin tidak diizinkan oleh kebijakan CORS PoluSee.'));
-    },
-    credentials: true,
+    }
+
+    const isAllowed =
+      !origin ||
+      isSameHostOrigin ||
+      allowedOrigins.has(origin) ||
+      (!isProductionEnv() && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin));
+
+    if (isAllowed) {
+      return callback(null, { origin: true, credentials: true });
+    }
+    return callback(new Error('Origin tidak diizinkan oleh kebijakan CORS PoluSee.'));
   })
 );
 

@@ -31,10 +31,17 @@ export function isProductionEnv() {
   return IS_PROD;
 }
 
+function normalizeOrigin(raw) {
+  const val = String(raw || '').trim().replace(/\/+$/, '');
+  if (!val) return '';
+  if (/^https?:\/\//i.test(val)) return val;
+  return `https://${val}`;
+}
+
 export function getAllowedCorsOrigins() {
   const fromEnv = String(process.env.CORS_ORIGINS || '')
     .split(',')
-    .map((s) => s.trim())
+    .map(normalizeOrigin)
     .filter(Boolean);
 
   const defaults = [
@@ -44,13 +51,17 @@ export function getAllowedCorsOrigins() {
     'http://127.0.0.1:4173',
     'http://localhost:5000',
     'http://127.0.0.1:5000',
+    'https://polusee.vercel.app',
   ];
 
-  if (process.env.VERCEL_URL) {
-    defaults.push(`https://${process.env.VERCEL_URL}`);
-  }
-  if (process.env.FRONTEND_URL) {
-    defaults.push(String(process.env.FRONTEND_URL).trim());
+  for (const envHost of [
+    process.env.VERCEL_URL,
+    process.env.VERCEL_BRANCH_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    process.env.FRONTEND_URL,
+  ]) {
+    const normalized = normalizeOrigin(envHost);
+    if (normalized) defaults.push(normalized);
   }
 
   return new Set([...defaults, ...fromEnv]);

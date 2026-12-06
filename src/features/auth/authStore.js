@@ -10,13 +10,15 @@ import {
   apiRequest,
   setStoredSession,
   clearStoredSession,
+  getStoredToken,
   getStoredUser,
   saveStoredUser,
 } from '../../services/apiClient';
 
 function getInitialProfile() {
-  const storedUser = getStoredUser();
-  if (storedUser && (storedUser.email || storedUser.nama_lengkap || storedUser.id_akun)) {
+  const token = getStoredToken();
+  const storedUser = token ? getStoredUser() : null;
+  if (storedUser && (storedUser.email || storedUser.id_akun)) {
     return {
       id_akun: storedUser.id_akun || '',
       nama_lengkap: storedUser.nama_lengkap || '',
@@ -50,7 +52,9 @@ export const userProfileStore = reactive(getInitialProfile());
 watch(
   userProfileStore,
   (val) => {
-    saveStoredUser(val);
+    if (val && (val.id_akun || val.email)) {
+      saveStoredUser(val);
+    }
   },
   { deep: true }
 );

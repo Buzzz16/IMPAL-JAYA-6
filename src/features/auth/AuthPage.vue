@@ -5,7 +5,8 @@
  * File: src/features/auth/AuthPage.vue
  * ============================================================================
  */
-import { ref, computed, watch, onMounted, nextTick } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import { AVAILABLE_CITIES } from '../map/stationsData';
 import {
   loginAccount,
   registerAccount,
@@ -14,6 +15,8 @@ import {
   loginWithGoogle,
   completeGoogleRegistration,
 } from './authStore';
+
+const isDev = import.meta.env.DEV;
 
 const props = defineProps({
   mode: {
@@ -107,13 +110,29 @@ async function handleGoogleCredentialResponse(response) {
   }
 }
 
+let googleBtnTimer = null;
+let googleBtnRetries = 0;
+const MAX_GOOGLE_BTN_RETRIES = 15;
+
+function clearGoogleBtnTimer() {
+  if (googleBtnTimer !== null) {
+    clearTimeout(googleBtnTimer);
+    googleBtnTimer = null;
+  }
+}
+
 function initGoogleButton() {
+  clearGoogleBtnTimer();
   if (!GOOGLE_CLIENT_ID || !googleBtnRef.value || googleProfileStep.value || isForgot.value) return;
   const g = window.google?.accounts?.id;
   if (!g) {
-    setTimeout(initGoogleButton, 400);
+    if (googleBtnRetries < MAX_GOOGLE_BTN_RETRIES) {
+      googleBtnRetries += 1;
+      googleBtnTimer = setTimeout(initGoogleButton, 400);
+    }
     return;
   }
+  googleBtnRetries = 0;
   try {
     g.initialize({
       client_id: GOOGLE_CLIENT_ID,
@@ -133,12 +152,18 @@ function initGoogleButton() {
 }
 
 onMounted(() => {
+  googleBtnRetries = 0;
   nextTick(initGoogleButton);
+});
+
+onBeforeUnmount(() => {
+  clearGoogleBtnTimer();
 });
 
 watch(
   () => [props.mode, googleProfileStep.value],
   () => {
+    googleBtnRetries = 0;
     nextTick(initGoogleButton);
   }
 );
@@ -368,8 +393,8 @@ async function handleSubmit() {
           </div>
         </div>
 
-        <!-- Kredensial Default Cepat untuk Admin (Hanya tampil di form login) -->
-        <div v-if="isLogin && !googleProfileStep" class="mb-4 border border-[#aeb9ae] bg-[#f0f2e8] p-3">
+        <!-- Kredensial Default Cepat untuk Admin (Hanya tampil di mode pengembangan lokal) -->
+        <div v-if="isDev && isLogin && !googleProfileStep" class="mb-4 border border-[#aeb9ae] bg-[#f0f2e8] p-3">
           <div class="flex items-center justify-between text-[11px] font-bold text-[#285765] tracking-wide mb-2">
             <span>Akses cepat akun demo</span>
             <span class="bg-[#edce7e] px-2 py-0.5 text-[10px] text-[#263b3e] font-semibold">Isi otomatis</span>
@@ -413,14 +438,9 @@ async function handleSubmit() {
               <label class="form-label !my-2">
                 Kota domisili
                 <select v-model="cityInput" name="city">
-                  <option value="Samarinda">Samarinda</option>
-                  <option value="Balikpapan">Balikpapan</option>
-                  <option value="Jakarta">Jakarta</option>
-                  <option value="Bandung">Bandung</option>
-                  <option value="Surabaya">Surabaya</option>
-                  <option value="Yogyakarta">Yogyakarta</option>
-                  <option value="Medan">Medan</option>
-                  <option value="Makassar">Makassar</option>
+                  <option v-for="c in AVAILABLE_CITIES" :key="c.name" :value="c.name">
+                    {{ c.name }} ({{ c.province }})
+                  </option>
                 </select>
               </label>
               <label class="form-label !my-2">
@@ -456,14 +476,9 @@ async function handleSubmit() {
             <label v-if="isRegister" class="form-label">
               Kota domisili (asal)
               <select v-model="cityInput" name="city" :disabled="otpSent">
-                <option value="Samarinda">Samarinda</option>
-                <option value="Balikpapan">Balikpapan</option>
-                <option value="Jakarta">Jakarta</option>
-                <option value="Bandung">Bandung</option>
-                <option value="Surabaya">Surabaya</option>
-                <option value="Yogyakarta">Yogyakarta</option>
-                <option value="Medan">Medan</option>
-                <option value="Makassar">Makassar</option>
+                <option v-for="c in AVAILABLE_CITIES" :key="c.name" :value="c.name">
+                  {{ c.name }} ({{ c.province }})
+                </option>
               </select>
             </label>
 

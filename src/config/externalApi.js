@@ -54,12 +54,13 @@ export const EXTERNAL_API_CONFIG = {
   },
 
   // --------------------------------------------------------------------------
-  // [BAGIAN 3] EXTERNAL AQI API — IQAIR AIRVISUAL (LIVE DATA & CUACA)
+  // [BAGIAN 3] EXTERNAL AQI API — IQAIR AIRVISUAL (DIEKSEKUSI VIA BACKEND)
+  // API key IQAir tidak lagi disimpan di frontend bundle demi keamanan.
   // --------------------------------------------------------------------------
   IQAIR: {
     ENABLED: import.meta.env.VITE_ENABLE_IQAIR_API !== 'false',
     BASE_URL: import.meta.env.VITE_IQAIR_API_BASE_URL || 'https://api.airvisual.com/v2',
-    API_KEY: import.meta.env.VITE_IQAIR_API_KEY || 'b960a0e6-771e-429d-8dc2-d53986eb697c',
+    API_KEY: '',
   },
 
   // --------------------------------------------------------------------------

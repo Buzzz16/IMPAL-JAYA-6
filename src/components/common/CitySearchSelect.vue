@@ -277,13 +277,24 @@ const trailingInfoTitle = computed(() => {
   return `Provinsi: ${currentProvince.value}`;
 });
 
-// Highlight teks yang cocok dengan query
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// Highlight teks yang cocok dengan query (aman terhadap XSS)
 function getHighlightedHtml(text, query) {
   if (!text) return '';
-  if (!query || !query.trim()) return text;
-  const q = query.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const safeText = escapeHtml(text);
+  const safeQuery = escapeHtml((query || '').trim());
+  if (!safeQuery) return safeText;
+  const q = safeQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const regex = new RegExp(`(${q})`, 'gi');
-  return String(text).replace(regex, '<span class="city-match-highlight">$1</span>');
+  return safeText.replace(regex, '<span class="city-match-highlight">$1</span>');
 }
 
 // Logic untuk header grup kota saat query kosong pada mode station

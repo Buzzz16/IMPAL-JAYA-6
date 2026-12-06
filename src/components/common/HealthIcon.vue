@@ -41,5 +41,9 @@ defineProps({
       <circle cx="12" cy="7" r="4" />
       <path d="M4 21v-2a8 8 0 0 1 16 0v2" />
     </template>
+    <template v-else-if="name === 'vulnerable'">
+      <path d="M12 21s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.5-7 10-7 10Z" />
+      <path d="M12 9v5m-2.5-2.5h5" />
+    </template>
   </svg>
 </template>

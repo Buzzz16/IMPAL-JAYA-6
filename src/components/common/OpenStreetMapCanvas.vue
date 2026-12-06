@@ -57,6 +57,15 @@ let markersLayer = null;
 let heatLayer = null;
 let userLocationMarker = null;
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 // Menggunakan skema warna yang identik dengan Card AQI di bagian Home (aqiData.js)
 function getAqiColor(val) {
   const v = Number(val) || 0;
@@ -145,17 +154,27 @@ function renderStationMarkers() {
   list.forEach((st) => {
     if (st.lat == null || st.lon == null) return;
     const isSelected = props.selectedStation && st.name === props.selectedStation;
-    const aqiVal = Number(st.aqi || st.value || 100);
+    const aqiVal =
+      st.aqi != null
+        ? Number(st.aqi)
+        : st.value != null
+          ? Number(st.value)
+          : 100;
     const theme = getAqiColor(aqiVal);
+    const safeName = escapeHtml(st.name);
+    const safeCategory = escapeHtml(st.category || theme.label);
+    const safePm25 = escapeHtml(st.pm25 != null ? st.pm25 : '--');
+    const safeTemp = st.temperature != null ? escapeHtml(st.temperature) : '';
+    const safeHumidity = escapeHtml(st.humidity != null ? st.humidity : '--');
 
     const markerHtml = `
       <div class="custom-osm-marker ${isSelected ? 'marker-selected' : ''} ${st.isPrimary ? 'primary-iqair' : ''}">
         <div class="marker-pill" style="background-color: ${theme.bg}; color: ${theme.text};">
-          <span class="marker-val">${aqiVal}</span>
+          <span class="marker-val">${escapeHtml(aqiVal)}</span>
           ${st.isPrimary ? '<span class="marker-iqair-dot" title="Stasiun Fisik IQAir"></span>' : ''}
         </div>
         <div class="marker-arrow" style="border-top-color: ${theme.bg};"></div>
-        <div class="marker-station-name">${st.name}</div>
+        <div class="marker-station-name">${safeName}</div>
       </div>
     `;
 
@@ -171,13 +190,13 @@ function renderStationMarkers() {
 
     const popupContent = `
       <div style="font-family: inherit; font-size: 13px; min-width: 175px; padding: 4px;">
-        <div style="font-weight: 700; font-size: 13px; color: #111; margin-bottom: 4px;">${st.name}</div>
+        <div style="font-weight: 700; font-size: 13px; color: #111; margin-bottom: 4px;">${safeName}</div>
         <div style="display:flex; align-items:center; gap: 6px; margin: 6px 0;">
-          <span style="display:inline-block; padding: 2px 7px; border-radius: 4px; font-size: 12px; font-weight: 700; background:${theme.bg}; color:${theme.text};">${aqiVal} AQI</span>
-          <span style="font-weight: 600; font-size: 12px; color: #333;">${st.category || theme.label}</span>
+          <span style="display:inline-block; padding: 2px 7px; border-radius: 4px; font-size: 12px; font-weight: 700; background:${theme.bg}; color:${theme.text};">${escapeHtml(aqiVal)} AQI</span>
+          <span style="font-weight: 600; font-size: 12px; color: #333;">${safeCategory}</span>
         </div>
-        <div style="font-size: 11px; color: #666; margin-top: 4px;">PM2.5: <b>${st.pm25 || '--'} µg/m³</b></div>
-        ${st.temperature ? `<div style="font-size: 11px; color: #666;">Suhu: <b>${st.temperature}°C</b> · Lembab: <b>${st.humidity || '--'}%</b></div>` : ''}
+        <div style="font-size: 11px; color: #666; margin-top: 4px;">PM2.5: <b>${safePm25} µg/m³</b></div>
+        ${safeTemp ? `<div style="font-size: 11px; color: #666;">Suhu: <b>${safeTemp}°C</b> · Lembab: <b>${safeHumidity}%</b></div>` : ''}
         ${st.isPrimary ? '<div style="margin-top: 6px; padding-top: 4px; border-top: 1px solid #eee; font-size: 10.5px; color: #0066cc; font-weight: 700;">★ Stasiun Fisik Resmi IQAir</div>' : '<div style="margin-top: 4px; font-size: 10px; color: #888;">Titik Pantau Terkalibrasi</div>'}
       </div>
     `;

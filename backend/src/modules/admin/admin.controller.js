@@ -10,6 +10,7 @@ import {
   getLiveIQAirData,
   getLiveCityStations,
   hitungKategoriAQI,
+  getIQAirQuotaStatus,
 } from '../../services/iqairService.js';
 import {
   invalidateFeedCache,
@@ -31,8 +32,10 @@ export async function getMonitorDataAQI(req, res) {
   const start = Date.now();
 
   try {
-    const live = await getLiveIQAirData(lokasi);
+    const forceRefresh = req.query.refresh === 'true' || req.query.refresh === '1';
+    const live = await getLiveIQAirData(lokasi, null, null, { forceRefresh });
     const latency = Date.now() - start;
+    const quota = getIQAirQuotaStatus();
 
     return res.status(200).json({
       lokasi: live.city,
@@ -42,16 +45,22 @@ export async function getMonitorDataAQI(req, res) {
       pm25: live.pollutants.pm25,
       pm10: live.pollutants.pm10,
       cuaca: live.weather,
-      status_sinkronisasi: 'ONLINE / LIVE',
+      status_sinkronisasi:
+        quota.exhausted
+          ? 'KUOTA HABIS'
+          : live.source === 'IQAIR_LIVE_API'
+            ? 'ONLINE / LIVE'
+            : 'FALLBACK DATABASE',
       terakhir_disinkronkan: live.timestamp,
-      latency_ms: latency,
+      latency_ms: live.apiLatencyMs ?? latency,
       source: live.source,
+      quota,
       stasiun_tersedia: await getLiveCityStations(lokasi),
     });
   } catch (err) {
+    console.error('[Admin Monitor AQI Error]:', err.message);
     return res.status(500).json({
       message: 'Gagal menghubungi server sensor eksternal untuk pemantauan data AQI.',
-      error: err.message,
     });
   }
 }
@@ -92,9 +101,9 @@ export async function sinkronisasiDataAQI(req, res) {
       });
     }
   } catch (err) {
+    console.error('[Admin Sync AQI Error]:', err.message);
     return res.status(500).json({
-      message: 'Gagal menyimpan data AQI ke Supabase',
-      error: err.message,
+      message: 'Gagal menyimpan data AQI ke database.',
     });
   }
 
@@ -120,9 +129,9 @@ export async function getDaftarRekomendasiAdmin(_req, res) {
       : `Dimuat ${rows.length} aturan rekomendasi`;
     return res.status(200).json({ list_rekomendasi: rows });
   } catch (err) {
+    console.error('[Admin Get Rekomendasi Error]:', err.message);
     return res.status(500).json({
-      message: 'Gagal memuat aturan rekomendasi dari Supabase.',
-      error: err.message,
+      message: 'Gagal memuat aturan rekomendasi.',
     });
   }
 }
@@ -169,9 +178,9 @@ export async function updateRekomendasiAdmin(req, res) {
       message: 'Rekomendasi kesehatan berhasil diperbarui di Supabase',
     });
   } catch (err) {
+    console.error('[Admin Update Rekomendasi Error]:', err.message);
     return res.status(500).json({
-      message: 'Gagal memperbarui rekomendasi di Supabase.',
-      error: err.message,
+      message: 'Gagal memperbarui rekomendasi.',
     });
   }
 }
@@ -227,9 +236,9 @@ export async function getAntreanModerasi(_req, res) {
     serverCache.set(ADMIN_MODERASI_KEY, reports, ONE_HOUR_MS);
     return res.status(200).json({ daftar_moderasi: reports, reports });
   } catch (err) {
+    console.error('[Admin Get Moderasi Error]:', err.message);
     return res.status(500).json({
-      message: 'Gagal memuat antrean moderasi dari Supabase.',
-      error: err.message,
+      message: 'Gagal memuat antrean moderasi.',
     });
   }
 }
@@ -238,6 +247,11 @@ export async function getAntreanModerasi(_req, res) {
 export async function updateStatusModerasi(req, res) {
   const { id } = req.params;
   const { status, catatan } = req.body;
+
+  const allowedStatuses = ['AKTIF', 'DISEMBUNYIKAN', 'DIHAPUS', 'PENDING', 'TERVERIFIKASI', 'DITOLAK'];
+  if (!allowedStatuses.includes(status)) {
+    return res.status(400).json({ message: 'Status moderasi tidak valid.' });
+  }
 
   if ((status === 'DITOLAK' || status === 'DIHAPUS') && (!catatan || !catatan.trim())) {
     return res
@@ -264,38 +278,35 @@ export async function updateStatusModerasi(req, res) {
     }
   }
 
+  if (!targetPostId) {
+    return res.status(404).json({ message: 'Konten atau laporan yang dimaksud tidak ditemukan.' });
+  }
+
   try {
     if (status === 'DIHAPUS') {
-      if (targetPostId) {
-        await query('DELETE FROM post_komunitas WHERE id_post = $1', [targetPostId]);
-        removePostFromFeedCache(targetPostId);
-      }
+      await query('DELETE FROM post_komunitas WHERE id_post = $1', [targetPostId]);
+      removePostFromFeedCache(targetPostId);
     } else if (['AKTIF', 'DISEMBUNYIKAN'].includes(status)) {
-      if (targetPostId) {
-        await query('UPDATE post_komunitas SET status_moderasi = $1 WHERE id_post = $2', [
-          status,
-          targetPostId,
-        ]);
-        invalidateFeedCache();
-      }
+      await query('UPDATE post_komunitas SET status_moderasi = $1 WHERE id_post = $2', [
+        status,
+        targetPostId,
+      ]);
+      invalidateFeedCache();
     }
 
     if (['PENDING', 'TERVERIFIKASI', 'DITOLAK'].includes(status)) {
-      if (targetPostId) {
-        await query('UPDATE laporan_polusi SET status_verifikasi = $1 WHERE id_post = $2', [
-          status,
-          targetPostId,
-        ]);
-        invalidateFeedCache();
-      }
+      await query('UPDATE laporan_polusi SET status_verifikasi = $1 WHERE id_post = $2', [
+        status,
+        targetPostId,
+      ]);
+      invalidateFeedCache();
     }
     invalidateModerasiCache();
-    return res.status(200).json({ message: 'Status moderasi berhasil diperbarui di Supabase' });
+    return res.status(200).json({ message: 'Status moderasi berhasil diperbarui.' });
   } catch (err) {
     console.error('[Moderasi DB Update Error]:', err.message);
     return res.status(500).json({
-      message: 'Gagal memperbarui status moderasi di Supabase.',
-      error: err.message,
+      message: 'Gagal memperbarui status moderasi.',
     });
   }
 }
@@ -330,8 +341,7 @@ export async function hapusPostModerasi(req, res) {
   } catch (err) {
     console.error('[Hapus Post DB Error]:', err.message);
     return res.status(500).json({
-      message: 'Gagal menghapus konten dari Supabase.',
-      error: err.message,
+      message: 'Gagal menghapus konten.',
     });
   }
 }
@@ -354,9 +364,9 @@ export async function getDaftarEdukasiAdmin(_req, res) {
     serverCache.set(ADMIN_EDUKASI_KEY, rows, ONE_HOUR_MS);
     return res.status(200).json({ list_edukasi: rows });
   } catch (err) {
+    console.error('[Admin Get Edukasi Error]:', err.message);
     return res.status(500).json({
-      message: 'Gagal memuat daftar edukasi dari Supabase.',
-      error: err.message,
+      message: 'Gagal memuat daftar edukasi.',
     });
   }
 }
@@ -414,10 +424,9 @@ export async function simpanAtauUbahEdukasiAdmin(req, res) {
       id: articleId,
     });
   } catch (err) {
-    console.warn('[Admin Edukasi DB Warning]:', err.message);
+    console.error('[Admin Edukasi DB Error]:', err.message);
     return res.status(500).json({
-      message: 'Gagal menyimpan konten edukasi ke Supabase.',
-      error: err.message,
+      message: 'Gagal menyimpan konten edukasi.',
     });
   }
 }
@@ -430,9 +439,9 @@ export async function hapusEdukasiAdmin(req, res) {
     serverCache.del(ADMIN_EDUKASI_KEY);
     return res.status(200).json({ message: 'Artikel edukasi berhasil dihapus dari Supabase' });
   } catch (err) {
+    console.error('[Admin Hapus Edukasi Error]:', err.message);
     return res.status(500).json({
-      message: 'Gagal menghapus artikel edukasi dari Supabase.',
-      error: err.message,
+      message: 'Gagal menghapus artikel edukasi.',
     });
   }
 }

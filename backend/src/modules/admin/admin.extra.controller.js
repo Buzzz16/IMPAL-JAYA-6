@@ -36,9 +36,16 @@ function handle(fn) {
     } catch (err) {
       console.error(`[Admin Error] ${req.method} ${req.originalUrl} ->`, err);
       const status = err.status || err.statusCode || 500;
+      const safeMessage =
+        status >= 500
+          ? 'Terjadi kesalahan pada server saat memproses permintaan Admin.'
+          : err.message || 'Permintaan tidak valid.';
       return res.status(status).json({
         success: false,
-        message: err.message || 'Terjadi kesalahan pada server.',
+        message: safeMessage,
+        ...(status < 500 && Array.isArray(err.errors) && err.errors.length > 0
+          ? { errors: err.errors }
+          : {}),
       });
     }
   };
@@ -71,7 +78,11 @@ export const moderasiKomunitasPost = handle((req) =>
 );
 
 // Data AQI
-export const getAqiLive = handle((req) => getLiveExternalAqiPreviewService(req.query.lokasi));
+export const getAqiLive = handle((req) =>
+  getLiveExternalAqiPreviewService(req.query.lokasi, {
+    forceRefresh: req.query.refresh === 'true' || req.query.refresh === '1',
+  })
+);
 export const getDaftarAqi = handle((req) => listDataAqiService(req.query));
 export const getDetailAqi = handle((req) => getDetailDataAqiService(req.params.id));
 export const buatDataAqi = handle((req) => createDataAqiService(req.body, adminOf(req), req.ip));

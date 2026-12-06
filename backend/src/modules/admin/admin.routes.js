@@ -36,8 +36,15 @@ import {
   hapusEdukasi,
 } from './admin.extra.controller.js';
 import { verifyToken, requireAdmin } from '../../middleware/authMiddleware.js';
+import { ensureAdminSchema } from './admin.migration.js';
 
 const router = Router();
+
+// Pastikan kolom & tabel audit admin tersedia (idempotent IF NOT EXISTS, 1x per startup)
+router.use(async (_req, _res, next) => {
+  await ensureAdminSchema();
+  next();
+});
 
 // Semua endpoint admin wajib login dan berperan ADMIN
 router.use(verifyToken, requireAdmin);

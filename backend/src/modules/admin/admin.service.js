@@ -10,6 +10,7 @@ import {
   getLiveIQAirData,
   getLiveCityStations,
   getSupportedCities,
+  getIQAirQuotaStatus,
 } from '../../services/iqairService.js';
 import {
   invalidateFeedCache,
@@ -77,17 +78,26 @@ function buildAdminActor(admin = {}, ipAddress = null) {
   };
 }
 
+function cleanEscapedNewlines(str) {
+  return String(str || '')
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\r\n/g, '\n');
+}
+
 function normalizeEdukasiRowForClient(row, idx = 0) {
-  const cleanMateri = String(row.isi_materi || '');
+  const cleanMateri = cleanEscapedNewlines(row.isi_materi);
   const sections = cleanMateri
-    ? cleanMateri.split(/\n{2,}/).map((s) => s.trim()).filter(Boolean)
+    ? cleanMateri.split(/\n{2,}|\n/).map((s) => s.trim()).filter(Boolean)
     : [];
+  const rawSummary = cleanEscapedNewlines(row.ringkasan).trim();
   const summary =
-    row.ringkasan ||
+    rawSummary ||
     (sections[0] ? (sections[0].length > 180 ? `${sections[0].slice(0, 180)}...` : sections[0]) : '');
 
   return {
     ...row,
+    isi_materi: cleanMateri,
     id: row.id_konten || `edu-${idx}`,
     id_konten: row.id_konten,
     title: row.judul_konten,
@@ -181,11 +191,26 @@ export async function getAdminDashboardService() {
 // ============================================================================
 // 2. MONITORING & INPUT DATA AQI SERVICE (UC-12 / FR-12)
 // ============================================================================
-export async function getLiveExternalAqiPreviewService(lokasi = 'Samarinda') {
+export async function getLiveExternalAqiPreviewService(lokasi = 'Samarinda', options = {}) {
+  const { forceRefresh = false } = options || {};
   const start = Date.now();
-  const live = await getLiveIQAirData(lokasi);
+  const live = await getLiveIQAirData(lokasi, null, null, { forceRefresh });
   const latency = Date.now() - start;
   const stations = await getLiveCityStations(lokasi);
+  const quota = getIQAirQuotaStatus();
+
+  let statusSinkronisasi = 'ONLINE / LIVE';
+  if (quota.state === 'QUOTA_EXHAUSTED_DAY' || quota.state === 'QUOTA_EXHAUSTED_MONTH') {
+    statusSinkronisasi = 'KUOTA HABIS';
+  } else if (quota.state === 'API_KEY_INVALID') {
+    statusSinkronisasi = 'API KEY TIDAK VALID';
+  } else if (quota.state === 'RATE_LIMITED_MINUTE' && quota.in_cooldown) {
+    statusSinkronisasi = 'LIMIT MENIT (COOLDOWN)';
+  } else if (live.source === 'DATABASE_LAST_VERIFIED') {
+    statusSinkronisasi = 'FALLBACK DATABASE';
+  } else if (live.source !== 'IQAIR_LIVE_API') {
+    statusSinkronisasi = 'FALLBACK KALIBRASI';
+  }
 
   return {
     lokasi: live.city,
@@ -200,11 +225,12 @@ export async function getLiveExternalAqiPreviewService(lokasi = 'Samarinda') {
     co: live.pollutants.co,
     o3: live.pollutants.o3,
     cuaca: live.weather,
-    status_sinkronisasi: live.source === 'IQAIR_LIVE_API' ? 'ONLINE / LIVE' : 'FALLBACK DATABASE',
+    status_sinkronisasi: statusSinkronisasi,
     terakhir_disinkronkan: live.timestamp,
-    latency_ms: latency,
+    latency_ms: live.apiLatencyMs ?? latency,
     source: live.source,
     sumber_data: 'EXTERNAL_API',
+    quota,
     stasiun_tersedia: stations,
     kota_didukung: getSupportedCities(),
   };

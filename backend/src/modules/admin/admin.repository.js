@@ -125,89 +125,93 @@ export async function getEntityAuditHistoryRepo(modul, entitasId) {
 // A. DASHBOARD RINGKASAN & ANALITIK ADMIN
 // ============================================================================
 export async function getDashboardSummaryRepo() {
-  const countsRes = await query(`
-    SELECT
-      (SELECT COUNT(*)::int FROM data_aqi) AS total_data_aqi,
-      (SELECT COUNT(*)::int FROM riwayat_aqi_log) AS total_riwayat_aqi_log,
-      (SELECT COUNT(*)::int FROM akun WHERE role = 'USER') AS total_pengguna,
-      (SELECT COUNT(*)::int FROM akun WHERE role = 'ADMIN') AS total_admin,
-      (SELECT COUNT(*)::int FROM post_komunitas WHERE status_moderasi != 'DIHAPUS') AS total_post_komunitas,
-      (SELECT COUNT(*)::int FROM post_komunitas WHERE status_moderasi = 'AKTIF') AS post_aktif,
-      (SELECT COUNT(*)::int FROM post_komunitas WHERE status_moderasi = 'DISEMBUNYIKAN') AS post_disembunyikan,
-      (SELECT COUNT(*)::int FROM post_komunitas WHERE status_moderasi = 'DIHAPUS') AS post_dihapus,
-      (SELECT COUNT(*)::int FROM post_komunitas WHERE status_moderasi = 'AKTIF' AND moderated_at IS NULL) AS post_menunggu_moderasi,
-      (SELECT COUNT(*)::int FROM laporan_polusi) AS total_laporan_polusi,
-      (SELECT COUNT(*)::int FROM laporan_polusi WHERE status_verifikasi = 'PENDING') AS laporan_menunggu_verifikasi,
-      (SELECT COUNT(*)::int FROM laporan_polusi WHERE status_verifikasi = 'TERVERIFIKASI') AS laporan_terverifikasi,
-      (SELECT COUNT(*)::int FROM laporan_polusi WHERE status_verifikasi = 'DITOLAK') AS laporan_ditolak,
-      (SELECT COUNT(*)::int FROM konten_edukasi WHERE status_publikasi = 'PUBLISHED') AS edukasi_published,
-      (SELECT COUNT(*)::int FROM konten_edukasi WHERE status_publikasi = 'DRAFT') AS edukasi_draft,
-      (SELECT COUNT(*)::int FROM konten_edukasi WHERE status_publikasi = 'ARCHIVED') AS edukasi_archived,
-      (SELECT COUNT(*)::int FROM rekomendasi_kesehatan) AS total_rekomendasi
-  `);
-
-  const categoryRes = await query(`
-    SELECT kategori_level,
-           COUNT(*)::int AS jumlah,
-           ROUND(AVG(nilai_aqi))::int AS rata_aqi,
-           MIN(nilai_aqi)::int AS min_aqi,
-           MAX(nilai_aqi)::int AS max_aqi
-    FROM data_aqi
-    GROUP BY kategori_level
-    ORDER BY MIN(nilai_aqi) ASC
-  `);
-
-  const trendRes = await query(`
-    SELECT id_aqi, nama_lokasi, nilai_aqi, kategori_level, pm25, pm10,
-           COALESCE(sumber_data, 'ADMIN_INPUT') AS sumber_data,
-           waktu_ukur
-    FROM data_aqi
-    ORDER BY waktu_ukur DESC
-    LIMIT 24
-  `);
-
-  const hourlyLogTrendRes = await query(`
-    SELECT lokasi AS nama_lokasi, nilai_aqi, kategori AS kategori_level, pm25, pm10,
-           'EXTERNAL_API' AS sumber_data, waktu_catat AS waktu_ukur
-    FROM riwayat_aqi_log
-    ORDER BY waktu_catat DESC
-    LIMIT 24
-  `);
-
-  const pendingReportsRes = await query(`
-    SELECT l.id_laporan, l.nomor_tiket, l.kategori_polusi, l.deskripsi_kejadian,
-           l.alamat_lokasi, l.waktu_lapor, l.status_verifikasi,
-           COALESCE(a.nama_lengkap, 'Pengguna PoluSee') AS nama_pelapor
-    FROM laporan_polusi l
-    LEFT JOIN akun a ON l.id_user = a.id_akun
-    WHERE l.status_verifikasi = 'PENDING'
-    ORDER BY l.waktu_lapor DESC
-    LIMIT 6
-  `);
-
-  const pendingPostsRes = await query(`
-    SELECT p.id_post, p.judul_post, p.isi_konten, p.status_moderasi, p.created_at,
-           COALESCE(a.nama_lengkap, 'Pengguna PoluSee') AS nama_pengguna,
-           COALESCE(NULLIF(p.lokasi_post, ''), l.alamat_lokasi, u.lokasi_default, 'Samarinda') AS lokasi
-    FROM post_komunitas p
-    LEFT JOIN laporan_polusi l ON p.id_post = l.id_post
-    LEFT JOIN akun a ON p.id_user = a.id_akun
-    LEFT JOIN users u ON p.id_user = u.id_akun
-    WHERE p.status_moderasi = 'AKTIF' AND p.moderated_at IS NULL
-    ORDER BY p.created_at DESC
-    LIMIT 6
-  `);
-
-  const recentAuditRes = await query(`
-    SELECT l.id_audit, l.id_admin,
-            COALESCE(NULLIF(l.nama_admin, ''), a.nama_lengkap, 'Admin PoluSee') AS nama_admin,
-            l.jenis_aktivitas, l.modul, l.entitas_id, l.deskripsi_aktivitas,
-            l.status_keberhasilan, l.created_at
-    FROM admin_audit_logs l
-    LEFT JOIN akun a ON l.id_admin = a.id_akun
-    ORDER BY l.created_at DESC
-    LIMIT 10
-  `);
+  const [
+    countsRes,
+    categoryRes,
+    trendRes,
+    hourlyLogTrendRes,
+    pendingReportsRes,
+    pendingPostsRes,
+    recentAuditRes,
+  ] = await Promise.all([
+    query(`
+      SELECT
+        (SELECT COUNT(*)::int FROM data_aqi) AS total_data_aqi,
+        (SELECT COUNT(*)::int FROM riwayat_aqi_log) AS total_riwayat_aqi_log,
+        (SELECT COUNT(*)::int FROM akun WHERE role = 'USER') AS total_pengguna,
+        (SELECT COUNT(*)::int FROM akun WHERE role = 'ADMIN') AS total_admin,
+        (SELECT COUNT(*)::int FROM post_komunitas WHERE status_moderasi != 'DIHAPUS') AS total_post_komunitas,
+        (SELECT COUNT(*)::int FROM post_komunitas WHERE status_moderasi = 'AKTIF') AS post_aktif,
+        (SELECT COUNT(*)::int FROM post_komunitas WHERE status_moderasi = 'DISEMBUNYIKAN') AS post_disembunyikan,
+        (SELECT COUNT(*)::int FROM post_komunitas WHERE status_moderasi = 'DIHAPUS') AS post_dihapus,
+        (SELECT COUNT(*)::int FROM post_komunitas WHERE status_moderasi = 'AKTIF' AND moderated_at IS NULL) AS post_menunggu_moderasi,
+        (SELECT COUNT(*)::int FROM laporan_polusi) AS total_laporan_polusi,
+        (SELECT COUNT(*)::int FROM laporan_polusi WHERE status_verifikasi = 'PENDING') AS laporan_menunggu_verifikasi,
+        (SELECT COUNT(*)::int FROM laporan_polusi WHERE status_verifikasi = 'TERVERIFIKASI') AS laporan_terverifikasi,
+        (SELECT COUNT(*)::int FROM laporan_polusi WHERE status_verifikasi = 'DITOLAK') AS laporan_ditolak,
+        (SELECT COUNT(*)::int FROM konten_edukasi WHERE status_publikasi = 'PUBLISHED') AS edukasi_published,
+        (SELECT COUNT(*)::int FROM konten_edukasi WHERE status_publikasi = 'DRAFT') AS edukasi_draft,
+        (SELECT COUNT(*)::int FROM konten_edukasi WHERE status_publikasi = 'ARCHIVED') AS edukasi_archived,
+        (SELECT COUNT(*)::int FROM rekomendasi_kesehatan) AS total_rekomendasi
+    `),
+    query(`
+      SELECT kategori_level,
+             COUNT(*)::int AS jumlah,
+             ROUND(AVG(nilai_aqi))::int AS rata_aqi,
+             MIN(nilai_aqi)::int AS min_aqi,
+             MAX(nilai_aqi)::int AS max_aqi
+      FROM data_aqi
+      GROUP BY kategori_level
+      ORDER BY MIN(nilai_aqi) ASC
+    `),
+    query(`
+      SELECT id_aqi, nama_lokasi, nilai_aqi, kategori_level, pm25, pm10,
+             COALESCE(sumber_data, 'ADMIN_INPUT') AS sumber_data,
+             waktu_ukur
+      FROM data_aqi
+      ORDER BY waktu_ukur DESC
+      LIMIT 24
+    `),
+    query(`
+      SELECT lokasi AS nama_lokasi, nilai_aqi, kategori AS kategori_level, pm25, pm10,
+             'EXTERNAL_API' AS sumber_data, waktu_catat AS waktu_ukur
+      FROM riwayat_aqi_log
+      ORDER BY waktu_catat DESC
+      LIMIT 24
+    `),
+    query(`
+      SELECT l.id_laporan, l.nomor_tiket, l.kategori_polusi, l.deskripsi_kejadian,
+             l.alamat_lokasi, l.waktu_lapor, l.status_verifikasi,
+             COALESCE(a.nama_lengkap, 'Pengguna PoluSee') AS nama_pelapor
+      FROM laporan_polusi l
+      LEFT JOIN akun a ON l.id_user = a.id_akun
+      WHERE l.status_verifikasi = 'PENDING'
+      ORDER BY l.waktu_lapor DESC
+      LIMIT 6
+    `),
+    query(`
+      SELECT p.id_post, p.judul_post, p.isi_konten, p.status_moderasi, p.created_at,
+             COALESCE(a.nama_lengkap, 'Pengguna PoluSee') AS nama_pengguna,
+             COALESCE(NULLIF(p.lokasi_post, ''), l.alamat_lokasi, u.lokasi_default, 'Samarinda') AS lokasi
+      FROM post_komunitas p
+      LEFT JOIN laporan_polusi l ON p.id_post = l.id_post
+      LEFT JOIN akun a ON p.id_user = a.id_akun
+      LEFT JOIN users u ON p.id_user = u.id_akun
+      WHERE p.status_moderasi = 'AKTIF' AND p.moderated_at IS NULL
+      ORDER BY p.created_at DESC
+      LIMIT 6
+    `),
+    query(`
+      SELECT l.id_audit, l.id_admin,
+              COALESCE(NULLIF(l.nama_admin, ''), a.nama_lengkap, 'Admin PoluSee') AS nama_admin,
+              l.jenis_aktivitas, l.modul, l.entitas_id, l.deskripsi_aktivitas,
+              l.status_keberhasilan, l.created_at
+      FROM admin_audit_logs l
+      LEFT JOIN akun a ON l.id_admin = a.id_akun
+      ORDER BY l.created_at DESC
+      LIMIT 10
+    `),
+  ]);
 
   return {
     metrics: countsRes?.rows?.[0] || {},
@@ -639,8 +643,8 @@ export async function listLaporanPolusiRepo({
     conditions.push(`l.status_verifikasi::text = $${params.length}`);
   }
   if (kategori && kategori !== 'SEMUA' && kategori !== 'Semua') {
-    params.push(kategori.trim());
-    conditions.push(`LOWER(l.kategori_polusi) = LOWER($${params.length})`);
+    params.push(`%${kategori.trim()}%`);
+    conditions.push(`l.kategori_polusi ILIKE $${params.length}`);
   }
   if (search && search.trim()) {
     params.push(`%${search.trim()}%`);
@@ -919,8 +923,8 @@ export async function deleteEdukasiAdminRepo(executor, idKonten) {
 // ============================================================================
 // F. PROFIL AKUN ADMIN YANG SEDANG LOGIN
 // ============================================================================
-export async function getAdminProfileRepo(adminId) {
-  const res = await query(
+export async function getAdminProfileRepo(adminId, executor = query) {
+  const res = await executor(
     `SELECT a.id_akun, a.nama_lengkap, a.email, a.role, a.status_aktif,
             a.created_at, a.updated_at,
             adm.nip_admin, adm.departemen, adm.last_audit_log,
@@ -955,6 +959,6 @@ export async function updateAdminProfileRepo(executor, adminId, { nama_lengkap, 
     [adminId, nip_admin ? nip_admin.trim() : null, departemen ? departemen.trim() : null]
   );
 
-  return getAdminProfileRepo(adminId);
+  return getAdminProfileRepo(adminId, executor);
 }
 

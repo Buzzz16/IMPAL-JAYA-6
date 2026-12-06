@@ -26,21 +26,56 @@ import profilRoutes from './src/modules/profil/profil.routes.js';
 import adminRoutes from './src/modules/admin/admin.routes.js';
 import faqRoutes from './src/modules/faq/faq.routes.js';
 import adminFaqRoutes from './src/modules/faq/faq.admin.routes.js';
-import { startAqiPeriodicLogger } from './src/services/iqairService.js';
+import {
+  startAqiPeriodicLogger,
+  getIQAirQuotaStatus,
+  getLiveIQAirData,
+  recordLiveAQILog,
+} from './src/services/iqairService.js';
 import { serverCache } from './src/utils/serverCache.js';
 import { query, getDbEgressStats } from './src/config/db.js';
+import {
+  getJwtSecret,
+  getAllowedCorsOrigins,
+  isProductionEnv,
+  escapeHtml,
+} from './src/config/security.js';
 import { verifyDeveloperToken } from './src/middleware/authMiddleware.js';
+import { securityHeaders, createRateLimiter } from './src/middleware/securityMiddleware.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const distPath = path.resolve(__dirname, '../dist');
 
+// Fail-fast jika JWT_SECRET belum dikonfigurasi
+getJwtSecret();
+
 const app = express();
 const PORT = parseInt(process.env.PORT || '5000', 10);
 
-app.use(cors());
-app.use(express.json({ limit: '25mb' }));
-app.use(express.urlencoded({ extended: true, limit: '25mb' }));
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+
+const allowedOrigins = getAllowedCorsOrigins();
+app.use(
+  cors({
+    origin(origin, callback) {
+      // Izinkan request same-origin / curl / server-to-server (tanpa Origin) atau origin terverifikasi
+      if (!origin || allowedOrigins.has(origin)) {
+        return callback(null, true);
+      }
+      if (!isProductionEnv() && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error('Origin tidak diizinkan oleh kebijakan CORS PoluSee.'));
+    },
+    credentials: true,
+  })
+);
+
+app.use(securityHeaders);
+app.use(express.json({ limit: '4mb' }));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
 // ============================================================================
 // HTTP REQUEST LOGGER MIDDLEWARE (Log Status API, Code 200, 404, 500, Response Time)
@@ -53,30 +88,28 @@ app.use((req, res, next) => {
     const duration = Date.now() - start;
     const { statusCode } = res;
 
-    // Warna status code: 2xx Hijau, 3xx Biru, 4xx Kuning/Oranye, 5xx Merah
-    let statusColor = '\x1b[32m'; // Hijau (2xx)
-    if (statusCode >= 500) statusColor = '\x1b[31m'; // Merah (5xx)
-    else if (statusCode >= 400) statusColor = '\x1b[33m'; // Kuning (4xx)
-    else if (statusCode >= 300) statusColor = '\x1b[36m'; // Cyan (3xx)
+    let statusColor = '\x1b[32m';
+    if (statusCode >= 500) statusColor = '\x1b[31m';
+    else if (statusCode >= 400) statusColor = '\x1b[33m';
+    else if (statusCode >= 300) statusColor = '\x1b[36m';
 
     const reset = '\x1b[0m';
     const dim = '\x1b[2m';
     const bold = '\x1b[1m';
     const time = new Date().toLocaleTimeString();
 
-    // Log request API dan Web
     if (originalUrl.startsWith('/api')) {
       const dbTag = res.locals.dbLog
         ? ` \x1b[36m[DB Supabase]\x1b[0m ${res.locals.dbLog}`
         : '';
       console.log(
         `${dim}[${time}]${reset} ${bold}[API]${reset} ${bold}${method.padEnd(6)}${reset} ${originalUrl} ` +
-        `-> ${statusColor}${bold}${statusCode} ${res.statusMessage || ''}${reset} ${dim}(${duration}ms)${reset}${dbTag}`
+          `-> ${statusColor}${bold}${statusCode} ${res.statusMessage || ''}${reset} ${dim}(${duration}ms)${reset}${dbTag}`
       );
     } else if (originalUrl === '/' || statusCode >= 400) {
       console.log(
         `${dim}[${time}]${reset} ${bold}[WEB]${reset} ${method.padEnd(6)} ${originalUrl} ` +
-        `-> ${statusColor}${statusCode}${reset} ${dim}(${duration}ms)${reset}`
+          `-> ${statusColor}${statusCode}${reset} ${dim}(${duration}ms)${reset}`
       );
     }
   });
@@ -89,13 +122,16 @@ if (fs.existsSync(distPath)) {
   app.use(express.static(distPath));
 }
 
-const JWT_SECRET = process.env.JWT_SECRET || 'polusee_super_secret_jwt_key_2025';
+const devLoginLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  devMax: 50,
+  keyPrefix: 'dev-health-login',
+  message: 'Terlalu banyak percobaan login Developer. Coba lagi dalam beberapa menit.',
+});
 
 function renderDevLoginHtml(errorMsg = '') {
-  const safeErr = String(errorMsg || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+  const safeErr = escapeHtml(errorMsg);
   return `<!doctype html>
 <html lang="id">
 <head>
@@ -134,17 +170,20 @@ function renderDevLoginHtml(errorMsg = '') {
 }
 
 // Login khusus Developer untuk membuka /api/health di browser (HttpOnly cookie)
-app.post('/api/health/login', async (req, res) => {
+app.post('/api/health/login', devLoginLimiter, async (req, res) => {
   const { email, password } = req.body || {};
   const wantsHtml = (req.headers.accept || '').includes('text/html');
-  if (!email || !password) {
+  if (!email || !password || typeof password !== 'string') {
     if (wantsHtml) return res.status(400).send(renderDevLoginHtml('Email dan kata sandi wajib diisi.'));
     return res.status(400).json({ message: 'Email dan kata sandi wajib diisi.' });
   }
   try {
     const cleanEmail = String(email).trim().toLowerCase();
     const result = await query(
-      'SELECT id_akun, nama_lengkap, email, password_hash, role FROM akun WHERE LOWER(TRIM(email)) = $1 LIMIT 1',
+      `SELECT id_akun, nama_lengkap, email, password_hash, role, status_aktif
+       FROM akun
+       WHERE LOWER(TRIM(email)) = $1
+       LIMIT 1`,
       [cleanEmail]
     );
     const account = result?.rows?.[0];
@@ -157,6 +196,10 @@ app.post('/api/health/login', async (req, res) => {
       if (wantsHtml) return res.status(401).send(renderDevLoginHtml('Email atau kata sandi salah.'));
       return res.status(401).json({ message: 'Email atau kata sandi salah.' });
     }
+    if (account.status_aktif === false) {
+      if (wantsHtml) return res.status(403).send(renderDevLoginHtml('Akun ini sedang dinonaktifkan.'));
+      return res.status(403).json({ message: 'Akun ini sedang dinonaktifkan.' });
+    }
     if (String(account.role || '').toUpperCase() !== 'DEVELOPER') {
       if (wantsHtml) {
         return res
@@ -167,11 +210,16 @@ app.post('/api/health/login', async (req, res) => {
     }
 
     const token = jwt.sign(
-      { id_akun: account.id_akun, email: account.email, role: 'DEVELOPER' },
-      JWT_SECRET,
+      {
+        id_akun: account.id_akun,
+        email: account.email,
+        nama_lengkap: account.nama_lengkap || '',
+        role: 'DEVELOPER',
+      },
+      getJwtSecret(),
       { expiresIn: '12h' }
     );
-    const isProd = process.env.NODE_ENV === 'production';
+    const isProd = isProductionEnv();
     res.setHeader(
       'Set-Cookie',
       `polusee_dev_token=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/api/health; Max-Age=43200${isProd ? '; Secure' : ''}`
@@ -179,19 +227,24 @@ app.post('/api/health/login', async (req, res) => {
     if (wantsHtml) return res.redirect('/api/health');
     return res.status(200).json({ success: true, token, role: 'DEVELOPER' });
   } catch (err) {
-    if (wantsHtml) return res.status(500).send(renderDevLoginHtml(`Gagal memverifikasi akun: ${err.message}`));
-    return res.status(500).json({ message: 'Gagal memverifikasi akun Developer.', error: err.message });
+    console.error('[Health Login Error]:', err.message);
+    if (wantsHtml) return res.status(500).send(renderDevLoginHtml('Gagal memverifikasi akun Developer.'));
+    return res.status(500).json({ message: 'Gagal memverifikasi akun Developer.' });
   }
 });
 
 app.post('/api/health/logout', (_req, res) => {
-  res.setHeader('Set-Cookie', 'polusee_dev_token=; HttpOnly; SameSite=Strict; Path=/api/health; Max-Age=0');
+  const isProd = isProductionEnv();
+  res.setHeader(
+    'Set-Cookie',
+    `polusee_dev_token=; HttpOnly; SameSite=Strict; Path=/api/health; Max-Age=0${isProd ? '; Secure' : ''}`
+  );
   return res.redirect('/api/health');
 });
 
 // Health check & Egress Monitor endpoint (Dilindungi khusus role DEVELOPER)
-app.get('/api/health', (req, res) => {
-  const auth = verifyDeveloperToken(req);
+app.get('/api/health', async (req, res) => {
+  const auth = await verifyDeveloperToken(req);
   const wantsHtml =
     (req.headers.accept || '').includes('text/html') && req.query.format !== 'json';
 
@@ -209,14 +262,13 @@ app.get('/api/health', (req, res) => {
     document_ref: 'SKPL-1000 Revisi C',
     cache_stats: serverCache.getStats(),
     db_egress: getDbEgressStats(),
+    iqair_quota: getIQAirQuotaStatus(),
     timestamp: new Date().toISOString(),
   };
 
   if (wantsHtml) {
-    const prettyJson = JSON.stringify(payload, null, 2)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
+    const prettyJson = escapeHtml(JSON.stringify(payload, null, 2));
+    const safeEmail = escapeHtml(auth.user.email);
     return res.status(200).send(`<!doctype html>
 <html lang="id">
 <head>
@@ -236,7 +288,7 @@ app.get('/api/health', (req, res) => {
 <body>
   <div class="wrap">
     <div class="bar">
-      <div><strong>PoluSee Health &amp; Egress Monitor</strong> · Login sebagai ${auth.user.email}</div>
+      <div><strong>PoluSee Health &amp; Egress Monitor</strong> · Login sebagai ${safeEmail}</div>
       <div class="actions">
         <a class="btn sec" href="/api/health">Refresh</a>
         <a class="btn sec" href="/api/health?format=json">Raw JSON</a>
@@ -252,6 +304,27 @@ app.get('/api/health', (req, res) => {
   return res.status(200).json(payload);
 });
 
+// Endpoint Cron opsional untuk Vercel / Scheduler eksternal (dilindungi CRON_SECRET)
+app.get('/api/cron/log-aqi', async (req, res) => {
+  const cronSecret = String(process.env.CRON_SECRET || '').trim();
+  const authHeader = req.headers.authorization || '';
+  if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
+    return res.status(401).json({ message: 'Unauthorized cron trigger.' });
+  }
+  const targetCities = ['Samarinda', 'Balikpapan', 'Jakarta', 'Bandung'];
+  const results = [];
+  for (const city of targetCities) {
+    try {
+      const live = await getLiveIQAirData(city);
+      await recordLiveAQILog(live);
+      results.push({ city, aqi: live.aqi, source: live.source });
+    } catch (err) {
+      results.push({ city, error: err.message });
+    }
+  }
+  return res.status(200).json({ ok: true, logged: results, quota: getIQAirQuotaStatus() });
+});
+
 // Routing Modular 15 Use Case SKPL-1000
 app.use('/api/auth', authRoutes);
 app.use('/api/aqi', aqiRoutes);
@@ -262,6 +335,20 @@ app.use('/api/profile', profilRoutes);
 app.use('/api/faq', faqRoutes);
 app.use('/api/admin/faq', adminFaqRoutes);
 app.use('/api/admin', adminRoutes);
+
+// Error handler CORS & JSON parsing agar tidak mengembalikan HTML stack trace
+app.use((err, _req, res, next) => {
+  if (!err) return next();
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({ message: 'Ukuran data terlalu besar (maksimal 4 MB).' });
+  }
+  if (err.message && err.message.includes('CORS')) {
+    return res.status(403).json({ message: err.message });
+  }
+  console.error('[Server Middleware Error]:', err.message);
+  return res.status(500).json({ message: 'Terjadi kesalahan pada server.' });
+});
+
 // SPA Fallback: Arahkan seluruh rute browser (non-API) langsung ke frontend Vue (index.html)
 app.use((req, res, next) => {
   if (req.method !== 'GET' || req.path.startsWith('/api')) {
@@ -271,10 +358,17 @@ app.use((req, res, next) => {
   if (fs.existsSync(indexPath)) {
     return res.sendFile(indexPath);
   }
-  return res.status(404).send('Frontend build belum ditemukan. Jalankan "npm run build" terlebih dahulu.');
+  return res
+    .status(404)
+    .send('Frontend build belum ditemukan. Jalankan "npm run build" terlebih dahulu.');
 });
 
-app.listen(PORT, () => {
-  console.log(`[PoluSee Backend] Express.js server berjalan pada http://localhost:${PORT}`);
-  startAqiPeriodicLogger();
-});
+// Pada Vercel serverless, export default app; pada server lokal/VPS jalankan app.listen
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`[PoluSee Backend] Express.js server berjalan pada http://localhost:${PORT}`);
+    startAqiPeriodicLogger();
+  });
+}
+
+export default app;

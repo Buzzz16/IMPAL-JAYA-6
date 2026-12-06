@@ -24,7 +24,7 @@ export const BACKEND_EXTERNAL_API = {
   IQAIR: {
     ENABLED: process.env.ENABLE_IQAIR_API !== 'false',
     BASE_URL: process.env.IQAIR_API_BASE_URL || 'https://api.airvisual.com/v2',
-    API_KEY: process.env.IQAIR_API_KEY || 'b960a0e6-771e-429d-8dc2-d53986eb697c',
+    API_KEY: (process.env.IQAIR_API_KEY || '').trim(),
   },
   AQICN: {
     ENABLED: process.env.ENABLE_EXTERNAL_AQI_API === 'true',

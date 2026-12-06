@@ -11,10 +11,20 @@ export const ONE_HOUR_MS = 60 * 60 * 1000;
 export const THIRTY_MINUTES_MS = 30 * 60 * 1000;
 
 class ServerCache {
-  constructor() {
+  constructor(maxKeys = 500) {
     this.store = new Map();
+    this.maxKeys = maxKeys;
     this.hits = 0;
     this.misses = 0;
+  }
+
+  pruneExpired() {
+    const now = Date.now();
+    for (const [key, entry] of this.store.entries()) {
+      if (now > entry.expiresAt) {
+        this.store.delete(key);
+      }
+    }
   }
 
   get(key) {
@@ -33,6 +43,13 @@ class ServerCache {
   }
 
   set(key, value, ttlMs = ONE_HOUR_MS) {
+    if (this.store.size >= this.maxKeys) {
+      this.pruneExpired();
+      if (this.store.size >= this.maxKeys) {
+        const oldestKey = this.store.keys().next().value;
+        if (oldestKey !== undefined) this.store.delete(oldestKey);
+      }
+    }
     this.store.set(key, {
       value,
       createdAt: Date.now(),

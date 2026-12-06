@@ -8,35 +8,47 @@
 
 import './loadEnv.js';
 import pg from 'pg';
-import dotenv from 'dotenv';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-// Muat environment baik saat dijalankan dari root maupun folder backend
-dotenv.config();
-dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 const { Pool } = pg;
 
 const rawDbUrl = process.env.DATABASE_URL?.trim();
+const useLocalParams = !rawDbUrl && Boolean(process.env.DB_HOST || process.env.DB_NAME);
 
-if (!rawDbUrl) {
+if (!rawDbUrl && !useLocalParams) {
   console.error(
-    '[Database Error]: Variabel DATABASE_URL (Supabase) belum diatur di file .env.local / .env!'
+    '[Database Error]: Variabel DATABASE_URL (atau DB_HOST/DB_NAME) belum diatur di file .env!'
   );
 }
 
-export const pool = new Pool({
-  connectionString: rawDbUrl,
-  ssl: { rejectUnauthorized: false },
-  max: 15,
-  idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 10000,
-});
+function buildPoolConfig() {
+  if (rawDbUrl) {
+    const sslDisabled = String(process.env.DB_SSL || '').toLowerCase() === 'false';
+    const rejectUnauthorized =
+      String(process.env.DB_SSL_REJECT_UNAUTHORIZED || 'false').toLowerCase() === 'true';
+    return {
+      connectionString: rawDbUrl,
+      ssl: sslDisabled ? false : { rejectUnauthorized },
+      max: 15,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 10000,
+    };
+  }
+
+  const enableLocalSsl = String(process.env.DB_SSL || 'false').toLowerCase() === 'true';
+  return {
+    host: process.env.DB_HOST || 'localhost',
+    port: parseInt(process.env.DB_PORT || '5432', 10),
+    database: process.env.DB_NAME || 'polusee_db',
+    user: process.env.DB_USER || 'postgres',
+    password: process.env.DB_PASSWORD || '',
+    ssl: enableLocalSsl ? { rejectUnauthorized: false } : false,
+    max: 15,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 10000,
+  };
+}
+
+export const pool = new Pool(buildPoolConfig());
 
 pool.on('error', (err) => {
   console.warn('[Supabase Pool Warning]:', err.message);

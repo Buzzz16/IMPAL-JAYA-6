@@ -5,10 +5,10 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Cari file .env.local atau .env di root (luar), backend/, atau backend/src/
+// Muat semua file .env yang tersedia sesuai urutan prioritas tanpa menimpa variabel yang sudah ada
 const candidatePaths = [
-  path.resolve(__dirname, '../../../.env.local'), // 1. Root .env.local (di luar)
-  path.resolve(__dirname, '../../../.env'),       // 2. Root .env (di luar)
+  path.resolve(__dirname, '../../../.env.local'), // 1. Root .env.local
+  path.resolve(__dirname, '../../../.env'),       // 2. Root .env
   path.resolve(__dirname, '../.env.local'),       // 3. backend/src/.env.local
   path.resolve(__dirname, '../../.env.local'),    // 4. backend/.env.local
   path.resolve(__dirname, '../../.env'),          // 5. backend/.env
@@ -16,26 +16,24 @@ const candidatePaths = [
   path.resolve(process.cwd(), '.env'),            // 7. Current working dir .env
 ];
 
-let targetPath = null;
-for (const p of candidatePaths) {
-  if (fs.existsSync(p)) {
-    targetPath = p;
-    break;
-  }
+const seen = new Set();
+let dotenvMod = null;
+try {
+  dotenvMod = (await import('dotenv')).default;
+} catch {
+  dotenvMod = null;
 }
 
-if (targetPath) {
-  // Dukung native Node.js loadEnvFile (Node 20+)
-  if (typeof process.loadEnvFile === 'function') {
+for (const p of candidatePaths) {
+  if (seen.has(p) || !fs.existsSync(p)) continue;
+  seen.add(p);
+  if (dotenvMod) {
+    dotenvMod.config({ path: p, quiet: true });
+  } else if (typeof process.loadEnvFile === 'function') {
     try {
-      process.loadEnvFile(targetPath);
+      process.loadEnvFile(p);
     } catch {
-      // Abaikan jika sudah di-load
+      // Abaikan jika sudah dimuat
     }
   }
-  // Juga dukung dotenv jika terpasang
-  try {
-    const { default: dotenv } = await import('dotenv');
-    dotenv.config({ path: targetPath });
-  } catch {}
 }

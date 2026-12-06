@@ -19,7 +19,7 @@ const props = defineProps({
   },
   aqi: {
     type: Number,
-    required: true,
+    default: null,
   },
   pm25: {
     type: Number,

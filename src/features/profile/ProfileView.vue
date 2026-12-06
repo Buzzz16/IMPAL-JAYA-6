@@ -6,10 +6,11 @@
  * Menjamin semua foto profil & preferensi pengguna tersimpan di Supabase
  * ============================================================================
  */
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, onMounted } from 'vue';
 import AppIcon from '../../components/common/AppIcon.vue';
-import { initialReports } from '../community/communityData';
+import { AVAILABLE_CITIES } from '../map/stationsData';
 import { userProfileStore, updateProfileData } from '../auth/authStore';
+import { apiRequest } from '../../services/apiClient';
 
 const props = defineProps({
   reports: {
@@ -76,31 +77,64 @@ function closeEditMode() {
   saveSuccess.value = false;
 }
 
-function isNewReport(id) {
-  return !initialReports.some((r) => r.id === id);
+const serverMyReports = ref([]);
+const hasLoadedServerReports = ref(false);
+
+async function loadMyReports() {
+  if (!userProfileStore.id_akun) return;
+  try {
+    const res = await apiRequest('/profile/laporan');
+    if (Array.isArray(res?.reports)) {
+      serverMyReports.value = res.reports;
+      hasLoadedServerReports.value = true;
+    }
+  } catch {
+    // Fallback ke filter props.reports jika endpoint belum tersedia
+  }
+}
+
+onMounted(() => {
+  loadMyReports();
+});
+
+watch(
+  () => [userProfileStore.id_akun, props.reports.length],
+  () => {
+    if (userProfileStore.id_akun) {
+      loadMyReports();
+    }
+  }
+);
+
+function getStatusBadgeLabel(status) {
+  const s = String(status || '').toUpperCase();
+  if (s === 'TERVERIFIKASI') return 'TERVERIFIKASI';
+  if (s === 'DITOLAK') return 'DITOLAK';
+  if (s === 'PENDING') return 'PENDING';
+  return 'LAPORAN';
 }
 
 const myReports = computed(() => {
-  const reportsList = Array.isArray(props.reports) ? props.reports : [];
-  if (!userProfileStore.email && !userProfileStore.nama_lengkap) return [];
-  const currentName = (userProfileStore.nama_lengkap || '').trim().toLowerCase();
-  const currentEmail = (userProfileStore.email || '').trim().toLowerCase();
-  const currentUsername = (userProfileStore.username || '').trim().toLowerCase();
-
-  return reportsList.filter((entry) => {
+  if (!userProfileStore.id_akun) return [];
+  const propsOwned = (Array.isArray(props.reports) ? props.reports : []).filter((entry) => {
     if (!entry) return false;
-    const author = (entry.author || '').trim().toLowerCase();
-    const user = (entry.user || '').trim().toLowerCase();
-    const email = (entry.email || '').trim().toLowerCase();
     const userId = entry.id_user || entry.userId;
-
-    if (userProfileStore.id_akun && userId && userId === userProfileStore.id_akun) return true;
-    if (currentEmail && email && email === currentEmail) return true;
-    if (currentUsername && user && (user === currentUsername || user === `@${currentUsername}`)) return true;
-    if (currentName && author && author === currentName) return true;
-
-    return false;
+    return Boolean(userId && String(userId) === String(userProfileStore.id_akun));
   });
+
+  if (!hasLoadedServerReports.value) {
+    return propsOwned;
+  }
+
+  // Gabungkan laporan dari /api/profile/laporan dengan pembaruan terbaru di props.reports
+  const byId = new Map();
+  propsOwned.forEach((item) => byId.set(item.id, item));
+  serverMyReports.value.forEach((item) => {
+    if (!byId.has(item.id)) {
+      byId.set(item.id, item);
+    }
+  });
+  return Array.from(byId.values());
 });
 
 function handleAvatarChange(event) {
@@ -286,7 +320,7 @@ async function handleSavePreferences() {
             type="button"
             class="group relative aspect-square overflow-hidden bg-[#dce2d8] text-left cursor-pointer border border-[#aeb9ae]/50"
             :aria-label="`Buka laporan: ${entry.caption}`"
-            @click="emit('select-report', entry.id)"
+            @click="emit('select-report', entry)"
           >
             <!-- Foto Laporan -->
             <img
@@ -302,10 +336,9 @@ async function handleSavePreferences() {
               {{ entry.caption }}
             </span>
             <span
-              v-if="isNewReport(entry.id)"
               class="absolute left-2 top-2 bg-[#edce7e] px-2 py-1 text-[length:var(--text-caption)] font-bold tracking-wider text-[#285765]"
             >
-              LAPORAN
+              {{ getStatusBadgeLabel(entry.status || entry.status_verifikasi) }}
             </span>
           </button>
         </div>
@@ -386,14 +419,9 @@ async function handleSavePreferences() {
         <label class="form-label !my-0">
           Kota Domisili (Asal)
           <select v-model="cityVal">
-            <option value="Samarinda">Samarinda</option>
-            <option value="Balikpapan">Balikpapan</option>
-            <option value="Jakarta">Jakarta</option>
-            <option value="Bandung">Bandung</option>
-            <option value="Surabaya">Surabaya</option>
-            <option value="Yogyakarta">Yogyakarta</option>
-            <option value="Medan">Medan</option>
-            <option value="Makassar">Makassar</option>
+            <option v-for="c in AVAILABLE_CITIES" :key="c.name" :value="c.name">
+              {{ c.name }} ({{ c.province }})
+            </option>
           </select>
         </label>
         <label class="form-label !my-0">

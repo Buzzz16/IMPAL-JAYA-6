@@ -75,22 +75,36 @@ const displayReports = computed(() => {
 
 function isReportOwner(entry) {
   if (!entry) return false;
-  if (userProfileStore.role === 'ADMIN') return true;
-  if (!userProfileStore.id_akun && !userProfileStore.email && !userProfileStore.nama_lengkap) return false;
+  if (String(userProfileStore.role || '').toUpperCase() === 'ADMIN') return true;
+  if (!userProfileStore.id_akun) return false;
 
   const postUserId = entry.id_user || entry.userId;
-  if (userProfileStore.id_akun && postUserId && String(postUserId) === String(userProfileStore.id_akun)) return true;
-  if (userProfileStore.email && entry.email && entry.email.toLowerCase() === userProfileStore.email.toLowerCase()) return true;
+  return Boolean(postUserId && String(postUserId) === String(userProfileStore.id_akun));
+}
 
-  const currentUsername = (userProfileStore.username || '').replace(/^@/, '').toLowerCase().trim();
-  const reportUsername = (entry.user || '').replace(/^@/, '').toLowerCase().trim();
-  if (currentUsername && reportUsername && currentUsername === reportUsername) return true;
+function formatLocation(area, cityName) {
+  const cleanArea = String(area || '').trim();
+  const cleanCity = String(cityName || '').trim();
+  if (!cleanArea) return cleanCity;
+  if (!cleanCity) return cleanArea;
+  if (cleanArea.toLowerCase().includes(cleanCity.toLowerCase())) {
+    return cleanArea;
+  }
+  return `${cleanArea} · ${cleanCity}`;
+}
 
-  const currentName = (userProfileStore.nama_lengkap || '').toLowerCase().trim();
-  const reportAuthor = (entry.author || '').toLowerCase().trim();
-  if (currentName && reportAuthor && currentName === reportAuthor) return true;
-
-  return false;
+function getVerificationBadge(status) {
+  const s = String(status || '').toUpperCase();
+  if (s === 'TERVERIFIKASI') {
+    return { label: 'Terverifikasi', cls: 'bg-[#eef6ed] text-[#245e36] border-[#245e36]/30' };
+  }
+  if (s === 'DITOLAK') {
+    return { label: 'Ditolak', cls: 'bg-[#faebeb] text-[#9b1c1c] border-[#9b1c1c]/30' };
+  }
+  if (s === 'PENDING') {
+    return { label: 'Menunggu Verifikasi', cls: 'bg-[#fdf4db] text-[#855a10] border-[#c79854]/40' };
+  }
+  return null;
 }
 </script>
 
@@ -221,6 +235,15 @@ function isReportOwner(entry) {
             >
               Laporan Anda
             </span>
+            <span
+              v-if="getVerificationBadge(entry.status || entry.status_verifikasi)"
+              :class="[
+                'rounded border px-1.5 py-0.5 text-[10px] font-bold',
+                getVerificationBadge(entry.status || entry.status_verifikasi).cls,
+              ]"
+            >
+              {{ getVerificationBadge(entry.status || entry.status_verifikasi).label }}
+            </span>
             <span class="text-xs text-[var(--muted)]">· {{ entry.time || 'Hari ini' }}</span>
           </div>
           <span
@@ -243,7 +266,7 @@ function isReportOwner(entry) {
 
         <!-- Lokasi Spesifik / Area -->
         <span class="mt-1.5 block text-xs font-semibold text-[var(--muted)]">
-          {{ entry.area ? `${entry.area} · ` : '' }}{{ entry.city }}
+          {{ formatLocation(entry.area, entry.city) }}
         </span>
 
         <!-- Foto Laporan Komunitas -->

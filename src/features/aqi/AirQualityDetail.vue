@@ -21,7 +21,7 @@ const props = defineProps({
   },
   aqi: {
     type: Number,
-    required: true,
+    default: null,
   },
   realtimeData: {
     type: Object,
@@ -128,7 +128,7 @@ const weatherItems = computed(() => [
       >
         <span class="eyebrow" :style="{ color: theme.descColor }">KUALITAS UDARA SAAT INI</span>
         <div class="detail-aqi-value">
-          <strong :style="{ color: theme.textColor }">{{ aqi }}</strong>
+          <strong :style="{ color: theme.textColor }">{{ aqi ?? '--' }}</strong>
           <span :style="{ color: theme.unitColor }">US AQI</span>
           <svg
             width="72"
@@ -138,12 +138,12 @@ const weatherItems = computed(() => [
             stroke="currentColor"
             stroke-width="2"
             :style="{ color: theme.sunArt }"
-            :aria-label="`Ekspresi kualitas udara: ${category(aqi)}`"
+            :aria-label="`Ekspresi kualitas udara: ${category(aqi ?? 0)}`"
             role="img"
           >
             <circle cx="36" cy="36" r="30" />
             <path d="M24 27v5m24-5v5" />
-            <path :d="aqi > 100 ? 'M24 49Q36 36 48 49' : 'M24 43Q36 55 48 43'" />
+            <path :d="(aqi ?? 0) > 100 ? 'M24 49Q36 36 48 49' : 'M24 43Q36 55 48 43'" />
           </svg>
         </div>
         <span
@@ -154,7 +154,7 @@ const weatherItems = computed(() => [
             color: theme.badgeText,
           }"
         >
-          <i :style="{ backgroundColor: theme.badgeDot }" />{{ category(aqi) }}
+          <i :style="{ backgroundColor: theme.badgeDot }" />{{ aqi != null ? category(aqi) : 'Memuat data...' }}
         </span>
       </section>
 
@@ -200,10 +200,10 @@ const weatherItems = computed(() => [
     <section class="detail-alert">
       <div>
         <span class="eyebrow">PERHATIKAN SEBELUM BERAKTIVITAS</span>
-        <h2>{{ aqi > 100 ? 'Batasi paparan, jaga napasmu.' : 'Tetap pantau udara sebelum keluar.' }}</h2>
+        <h2>{{ (aqi ?? 0) > 100 ? 'Batasi paparan, jaga napasmu.' : 'Tetap pantau udara sebelum keluar.' }}</h2>
         <p>
           {{
-            aqi > 100
+            (aqi ?? 0) > 100
               ? 'Kelompok sensitif sebaiknya mengurangi aktivitas berat di luar. Gunakan masker N95 jika harus keluar dan pilih ruang dengan udara lebih bersih.'
               : 'Udara relatif lebih baik. Tetap perhatikan kondisi tubuh, terutama jika memiliki gangguan pernapasan.'
           }}

@@ -17,6 +17,7 @@ import {
   deletePostApi,
 } from '../../services/apiClient';
 import { userProfileStore } from '../auth/authStore';
+import { AVAILABLE_CITIES } from '../map/stationsData';
 import AppIcon from '../../components/common/AppIcon.vue';
 
 const props = defineProps({
@@ -41,38 +42,34 @@ const menu = ref(false);
 
 const isOwner = computed(() => {
   if (props.creating) return true;
-  if (userProfileStore.role === 'ADMIN') return true;
-
-  if (!userProfileStore.id_akun && !userProfileStore.email && !userProfileStore.nama_lengkap) {
-    return false;
-  }
+  if (String(userProfileStore.role || '').toUpperCase() === 'ADMIN') return true;
+  if (!userProfileStore.id_akun) return false;
 
   const r = props.report;
   if (!r) return false;
 
   const postUserId = r.id_user || r.userId;
-  if (userProfileStore.id_akun && postUserId && String(postUserId) === String(userProfileStore.id_akun)) {
-    return true;
-  }
-
-  if (userProfileStore.email && r.email && r.email.toLowerCase() === userProfileStore.email.toLowerCase()) {
-    return true;
-  }
-
-  const currentUsername = (userProfileStore.username || '').replace(/^@/, '').toLowerCase().trim();
-  const reportUsername = (r.user || '').replace(/^@/, '').toLowerCase().trim();
-  if (currentUsername && reportUsername && currentUsername === reportUsername) {
-    return true;
-  }
-
-  const currentName = (userProfileStore.nama_lengkap || '').toLowerCase().trim();
-  const reportAuthor = (r.author || '').toLowerCase().trim();
-  if (currentName && reportAuthor && currentName === reportAuthor) {
-    return true;
-  }
-
-  return false;
+  return Boolean(postUserId && String(postUserId) === String(userProfileStore.id_akun));
 });
+
+function formatLocation(area, cityName) {
+  const cleanArea = String(area || '').trim();
+  const cleanCity = String(cityName || '').trim();
+  if (!cleanArea) return cleanCity;
+  if (!cleanCity) return cleanArea;
+  if (cleanArea.toLowerCase().includes(cleanCity.toLowerCase())) {
+    return cleanArea;
+  }
+  return `${cleanArea} · ${cleanCity}`;
+}
+
+function getVerificationLabel(status) {
+  const s = String(status || '').toUpperCase();
+  if (s === 'TERVERIFIKASI') return 'Terverifikasi';
+  if (s === 'DITOLAK') return 'Ditolak';
+  if (s === 'PENDING') return 'Menunggu Verifikasi';
+  return s || 'Menunggu Verifikasi';
+}
 
 const draft = reactive({
   ...props.report,
@@ -237,13 +234,12 @@ async function handleSaveReport() {
       }
     }
   } catch (err) {
-    if (err.status === 403 || err.status === 401) {
-      error.value = err.message || err.payload?.message || 'Akses ditolak: Anda hanya dapat mengedit post yang Anda unggah sendiri.';
-      loading.value = false;
-      return;
-    }
-    console.warn('Gagal sinkron laporan ke server:', err);
-    // Tetap disimpan ke state lokal apabila server backend belum dinyalakan
+    error.value =
+      err?.message ||
+      err?.payload?.message ||
+      'Gagal menyimpan laporan ke server. Periksa koneksi atau sesi login Anda.';
+    loading.value = false;
+    return;
   } finally {
     loading.value = false;
   }
@@ -264,17 +260,18 @@ async function handleDeleteReport() {
     error.value = 'Anda hanya dapat menghapus post yang Anda unggah sendiri.';
     return;
   }
+  error.value = '';
   loading.value = true;
   try {
     const targetId = props.report.id_post || props.report.id;
     await deletePostApi(targetId);
   } catch (err) {
-    if (err.status === 403 || err.status === 401) {
-      error.value = err.message || err.payload?.message || 'Akses ditolak: Anda hanya dapat menghapus post yang Anda unggah sendiri.';
-      loading.value = false;
-      return;
-    }
-    console.warn('Gagal menghapus laporan di server:', err);
+    error.value =
+      err?.message ||
+      err?.payload?.message ||
+      'Gagal menghapus laporan di server. Silakan coba lagi.';
+    loading.value = false;
+    return;
   } finally {
     loading.value = false;
   }
@@ -309,7 +306,9 @@ async function handleAddComment() {
   if (!comment.value.trim()) return;
   const newText = comment.value.trim();
   const authorName = userProfileStore.nama_lengkap || userProfileStore.username || 'Pengguna';
+  error.value = '';
 
+  const previousComments = [...(props.report.comments || [])];
   const optimisticComment = {
     id: `temp-${Date.now()}`,
     name: authorName,
@@ -320,7 +319,7 @@ async function handleAddComment() {
 
   const updated = {
     ...props.report,
-    comments: [...(props.report.comments || []), optimisticComment],
+    comments: [...previousComments, optimisticComment],
   };
   emit('save', updated);
   comment.value = '';
@@ -334,7 +333,11 @@ async function handleAddComment() {
       });
     }
   } catch (err) {
-    console.warn('Gagal sinkron komentar ke database Supabase:', err);
+    emit('save', {
+      ...props.report,
+      comments: previousComments,
+    });
+    error.value = err?.message || 'Gagal mengirim komentar. Pastikan Anda sudah masuk.';
   }
 }
 
@@ -373,6 +376,7 @@ const conditionMap = {
       <p>
         Laporan akan dihapus dari profil dan feed komunitas. Tindakan ini tidak dapat dibatalkan.
       </p>
+      <p v-if="error" role="alert" class="report-danger">{{ error }}</p>
       <div class="report-confirm-actions">
         <button class="primary-button" type="button" autofocus @click="mode = 'detail'">Batal</button>
         <button class="report-danger" type="button" :disabled="loading" @click="handleDeleteReport">
@@ -401,19 +405,19 @@ const conditionMap = {
         />
         <label class="form-label">
           Gambar laporan
-          <input type="file" accept="image/jpeg,image/png" @change="handleImageChange" />
-          <small>JPG atau PNG · maksimal 10 MB</small>
+          <input type="file" accept="image/jpeg,image/png,image/webp" @change="handleImageChange" />
+          <small>JPG, PNG, atau WebP · maksimal 10 MB</small>
         </label>
         <div class="report-form-grid">
           <label class="form-label">
             Lokasi kejadian
             <select v-model="draft.city">
               <option
-                v-for="c in ['Samarinda', 'Balikpapan', 'Jakarta', 'Bandung']"
-                :key="c"
-                :value="c"
+                v-for="c in AVAILABLE_CITIES"
+                :key="c.name"
+                :value="c.name"
               >
-                {{ c }}
+                {{ c.name }} ({{ c.province }})
               </option>
             </select>
           </label>
@@ -562,7 +566,7 @@ const conditionMap = {
             <span class="avatar">{{ getAuthorInitials(report.author || userProfileStore.nama_lengkap || 'Pengguna') }}</span>
             <div>
               <strong>{{ report.author || userProfileStore.nama_lengkap || 'Pengguna' }}</strong>
-              <small>{{ report.area }} · {{ report.city }}</small>
+              <small>{{ formatLocation(report.area, report.city) }}</small>
             </div>
           </div>
           <p class="report-caption">
@@ -570,6 +574,10 @@ const conditionMap = {
           </p>
           <dl class="report-facts">
             <div>
+              <dt>Status</dt>
+              <dd>{{ getVerificationLabel(report.status || report.status_verifikasi) }}</dd>
+            </div>
+            <div v-if="report.condition">
               <dt>Kondisi udara</dt>
               <dd>{{ conditionMap[report.condition] || report.condition }}</dd>
             </div>
@@ -615,6 +623,7 @@ const conditionMap = {
             </p>
             <p v-if="!report.comments || !report.comments.length">Belum ada komentar. Mulai percakapan yang baik.</p>
           </div>
+          <p v-if="error" role="alert" class="report-danger text-xs my-1">{{ error }}</p>
           <form class="report-comment-form" @submit.prevent="handleAddComment">
             <input
               v-model="comment"

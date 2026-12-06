@@ -46,23 +46,35 @@ import { logoutAccount, userProfileStore, updateProfileData } from './features/a
 function isAuthenticated() {
   if (typeof window === 'undefined') return false;
   try {
-    if (getStoredToken() || getStoredUser()) return true;
-    const rawUser = localStorage.getItem('polusee_active_user');
-    if (rawUser) {
-      const parsed = JSON.parse(rawUser);
-      if (parsed && (parsed.email || parsed.nama_lengkap)) return true;
-    }
+    const token = getStoredToken();
+    if (!token) return false;
+    const stored = getStoredUser();
+    return Boolean(stored && (stored.id_akun || stored.email));
   } catch {
     return false;
   }
-  return false;
+}
+
+function isAdminSession() {
+  if (!isAuthenticated()) return false;
+  const stored = getStoredUser();
+  return String(userProfileStore.role || stored?.role || '').toUpperCase() === 'ADMIN';
 }
 
 function parseCurrentUrl() {
   if (typeof window === 'undefined') return { page: 'home', authPage: null, admin: false, target: null };
   const path = window.location.pathname.toLowerCase().replace(/\/$/, '') || '/';
+  const loggedIn = isAuthenticated();
 
-  if (path.startsWith('/admin')) return { page: 'home', authPage: null, admin: true, target: null };
+  if (path.startsWith('/admin')) {
+    if (!loggedIn) {
+      return { page: 'home', authPage: 'login', admin: false, target: 'admin' };
+    }
+    if (!isAdminSession()) {
+      return { page: 'home', authPage: null, admin: false, target: null };
+    }
+    return { page: 'home', authPage: null, admin: true, target: null };
+  }
   if (path === '/login') return { page: 'home', authPage: 'login', admin: false, target: null };
   if (path === '/register') return { page: 'home', authPage: 'register', admin: false, target: null };
   if (path === '/forgot-password' || path === '/forgot') return { page: 'home', authPage: 'forgot', admin: false, target: null };
@@ -71,7 +83,6 @@ function parseCurrentUrl() {
   if (path === '/history' || path === '/riwayat') return { page: 'history-detail', authPage: null, admin: false, target: null };
   if (path === '/health' || path === '/kesehatan') return { page: 'health-detail', authPage: null, admin: false, target: null };
 
-  const loggedIn = isAuthenticated();
   if (path === '/community' || path === '/komunitas') {
     if (!loggedIn) {
       return { page: 'home', authPage: 'login', admin: false, target: 'community' };
@@ -86,19 +97,12 @@ function parseCurrentUrl() {
   }
   if (path === '/education' || path === '/edukasi') return { page: 'education', authPage: null, admin: false, target: null };
 
-  // Fallback membaca state tersimpan jika berada di root / namun sedang aktif di suatu halaman
-  try {
-    const saved = sessionStorage.getItem('polusee_active_route');
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (parsed && (parsed.page || parsed.authPage || parsed.admin)) {
-        if (!loggedIn && (parsed.page === 'profile' || parsed.page === 'community')) {
-          return { page: 'home', authPage: 'login', admin: false, target: parsed.page };
-        }
-        return parsed;
-      }
-    }
-  } catch {}
+  if (path === '/') {
+    try {
+      sessionStorage.removeItem('polusee_active_route');
+    } catch {}
+    return { page: 'home', authPage: null, admin: false, target: null };
+  }
 
   return { page: 'home', authPage: null, admin: false, target: null };
 }
@@ -122,7 +126,12 @@ function navigateTo(targetPage) {
 }
 
 function getRoutePath() {
-  if (admin.value) return '/admin';
+  if (admin.value) {
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+      return window.location.pathname;
+    }
+    return '/admin';
+  }
   if (authPage.value === 'login') return '/login';
   if (authPage.value === 'register') return '/register';
   if (authPage.value === 'forgot') return '/forgot-password';
@@ -161,6 +170,17 @@ function syncUrlWithState(replace = false) {
 }
 
 watch([page, admin, authPage], ([newPage, newAdmin, newAuthPage]) => {
+  notification.value = false;
+  if (newAdmin && !isAdminSession()) {
+    admin.value = false;
+    if (!isAuthenticated()) {
+      redirectTarget.value = 'admin';
+      authPage.value = 'login';
+    } else {
+      page.value = 'home';
+    }
+    return;
+  }
   if (!newAuthPage && (newPage === 'profile' || newPage === 'community') && !isLoggedIn.value) {
     redirectTarget.value = newPage;
     authPage.value = 'login';
@@ -170,36 +190,24 @@ watch([page, admin, authPage], ([newPage, newAdmin, newAuthPage]) => {
 });
 
 function handlePopState() {
-  // AUTH GUARD: Jika sudah logout, blokir navigasi back/forward ke halaman dalam
-  if (!isAuthenticated()) {
-    _suppressHistoryPush = true;
-    admin.value = false;
-    page.value = 'home';
-
-    const current = parseCurrentUrl();
-    if (current.authPage === 'register' || current.authPage === 'forgot') {
-      authPage.value = current.authPage;
-    } else {
-      authPage.value = 'login';
-    }
-
-    // Timpa riwayat browser saat ini agar back tidak bisa kembali ke halaman sebelumnya
-    if (typeof window !== 'undefined' && window.history) {
-      window.history.replaceState(
-        { page: 'home', authPage: authPage.value, admin: false },
-        '',
-        getRoutePath()
-      );
-    }
-
-    _suppressHistoryPush = false;
-    return;
-  }
-
+  _suppressHistoryPush = true;
   const current = parseCurrentUrl();
   page.value = current.page;
   admin.value = current.admin;
   authPage.value = current.authPage;
+  redirectTarget.value = current.target || null;
+
+  if (typeof window !== 'undefined' && window.history) {
+    const targetPath = getRoutePath();
+    if (window.location.pathname !== targetPath) {
+      window.history.replaceState(
+        { page: page.value, authPage: authPage.value, admin: admin.value },
+        '',
+        targetPath
+      );
+    }
+  }
+  _suppressHistoryPush = false;
 }
 const savedCity = typeof localStorage !== 'undefined' ? (localStorage.getItem('polusee_selected_city') || userProfileStore.lokasi_default || 'Samarinda') : 'Samarinda';
 const city = ref(savedCity);
@@ -223,8 +231,8 @@ const lessons = ref([...initialLessons]);
 const REPORTS_CACHE_KEY = 'polusee_cached_reports';
 const REPORTS_CACHE_TS_KEY = 'polusee_cached_reports_ts';
 const CLIENT_FEED_TTL_MS = 5 * 60 * 1000; // 5 menit cache sisi client (hanya di-fetch saat buka Komunitas/Profil/Admin)
-const LESSONS_CACHE_KEY = 'polusee_cached_lessons';
-const LESSONS_CACHE_TS_KEY = 'polusee_cached_lessons_ts';
+const LESSONS_CACHE_KEY = 'polusee_cached_lessons_v2';
+const LESSONS_CACHE_TS_KEY = 'polusee_cached_lessons_ts_v2';
 const CLIENT_LESSONS_TTL_MS = 30 * 60 * 1000; // 30 menit cache edukasi di browser
 
 function getCachedReports() {
@@ -293,14 +301,26 @@ const pm25 = computed(() => {
   }
   return realtimeData.value?.pm25 ?? null;
 });
-const updatedAt = computed(() => realtimeData.value?.updatedAt ?? '11.00 WITA');
+const updatedAt = computed(() => realtimeData.value?.updatedAt ?? '--.--');
+const showAlertDot = computed(
+  () =>
+    aqi.value != null &&
+    aqi.value > 100 &&
+    (!isLoggedIn.value || userProfileStore.peringatan_aqi_100 !== false)
+);
 const cityProvince = computed(
   () => realtimeData.value?.province || CITY_COORDINATES[city.value]?.province || 'Indonesia'
 );
 
-const activeReport = computed(() =>
-  reports.value.find((item) => item.id === selectedReport.value)
-);
+const activeReport = computed(() => {
+  if (!selectedReport.value) return null;
+  const targetId =
+    typeof selectedReport.value === 'object' ? selectedReport.value.id : selectedReport.value;
+  return (
+    reports.value.find((item) => item.id === targetId) ||
+    (typeof selectedReport.value === 'object' ? selectedReport.value : null)
+  );
+});
 
 
 const groupedCities = computed(() => {
@@ -355,7 +375,7 @@ async function fetchCityData(cityName = city.value, lat = null, lon = null) {
     }
 
     // Rekomendasi kesehatan dinamis dari backend rule-engine
-    const curAqi = realtimeData.value?.aqi || 100;
+    const curAqi = realtimeData.value?.aqi ?? 100;
     const recRes = await getHealthRecommendationData(
       curAqi,
       userProfileStore.kategori_rentan || 'Umum'
@@ -397,11 +417,6 @@ async function initLiveLocationTracking() {
 
         const nearest = findNearestSupportedCity(lat, lon);
         if (nearest) {
-          const prevDefaultCity = userProfileStore.lokasi_default;
-          if (city.value !== nearest) {
-            skipNextCityWatch = true;
-            city.value = nearest;
-          }
           const nearestSt = findNearestStation(lat, lon, CITY_COORDINATES[nearest]?.stations);
           if (nearestSt) {
             point.value = nearestSt.name;
@@ -409,18 +424,6 @@ async function initLiveLocationTracking() {
             point.value = nearest + ' Kota';
           }
           try { localStorage.setItem('polusee_selected_city', nearest); } catch {}
-
-          // Hanya update ke Supabase jika lokasi default user benar-benar berubah (hemat Egress)
-          if (userProfileStore.id_akun && prevDefaultCity !== nearest) {
-            userProfileStore.lokasi_default = nearest;
-            updateProfileData({
-              lokasi_default: nearest,
-              latitude: lat,
-              longitude: lon,
-            }).then(() => {
-              console.log('[Supabase GPS Sync]: Lokasi tersimpan ke Supabase:', nearest);
-            }).catch(e => console.warn(e));
-          }
         }
 
         await fetchCityData(city.value, lat, lon);
@@ -573,24 +576,30 @@ async function fetchEducationData(force = false) {
     if (eduRes?.list_konten?.length > 0) {
       const cleanStr = (s) => (s ? String(s).replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').replace(/\r\n/g, '\n') : '');
       lessons.value = eduRes.list_konten.map((item, idx) => {
-        const fallback = initialLessons[idx] || initialLessons[0] || {};
-        const title = cleanStr(item.judul_konten || item.title || fallback.title || 'Materi Edukasi Udara');
+        const titleCandidate = cleanStr(item.judul_konten || item.title || '');
+        const fallback =
+          initialLessons.find((f) => f.title === titleCandidate) || {};
+        const title = titleCandidate || fallback.title || 'Materi Edukasi Udara';
         const topic = cleanStr(item.kategori_topik || item.topic || fallback.topic || 'Kenali udara');
         const rawMateri = cleanStr(item.isi_materi || '');
-        const summary = cleanStr(item.summary) || (rawMateri ? rawMateri.split('\n')[0].trim() : cleanStr(fallback.summary));
 
         let sections = [];
         if (Array.isArray(item.sections) && item.sections.length > 0) {
-          sections = item.sections.map((s) => cleanStr(s)).filter(Boolean);
+          sections = item.sections.map((s) => cleanStr(s).trim()).filter(Boolean);
         } else if (rawMateri) {
           sections = rawMateri.split(/\n+/).map((p) => p.trim()).filter(Boolean);
         } else {
-          sections = fallback.sections ? fallback.sections.map((s) => cleanStr(s)) : [summary];
+          sections = fallback.sections ? fallback.sections.map((s) => cleanStr(s)) : [];
         }
+        const rawRingkasan = cleanStr(item.ringkasan || item.summary || '').trim();
+        const summary =
+          (rawRingkasan ? rawRingkasan.replace(/\n+/g, ' ') : '') ||
+          sections[0] ||
+          cleanStr(fallback.summary || '');
 
         const cover = item.media_url || item.cover || fallback.cover || '';
-        const minutes = item.minutes || fallback.minutes || 4;
-        const audience = cleanStr(item.audience || fallback.audience || 'Semua orang');
+        const minutes = item.estimasi_menit || item.minutes || fallback.minutes || 4;
+        const audience = cleanStr(item.target_pembaca || item.audience || fallback.audience || 'Semua orang');
 
         return {
           ...fallback,
@@ -696,10 +705,18 @@ function saveReport(updated) {
   reports.value = reports.value.map((item) =>
     item.id === updated.id ? { ...item, ...updated } : item
   );
+  if (
+    selectedReport.value &&
+    typeof selectedReport.value === 'object' &&
+    selectedReport.value.id === updated.id
+  ) {
+    selectedReport.value = { ...selectedReport.value, ...updated };
+  }
   saveCachedReports(reports.value);
 }
 
 async function handleToggleLike(updated) {
+  const prev = reports.value.find((item) => item.id === updated.id);
   saveReport(updated);
   try {
     const res = await togglePostLikeApi(updated.id_post || updated.id);
@@ -711,6 +728,9 @@ async function handleToggleLike(updated) {
       });
     }
   } catch (err) {
+    if (prev) {
+      saveReport(prev);
+    }
     console.warn('Gagal sinkron like ke Supabase:', err);
   }
 }
@@ -746,6 +766,29 @@ function handleDeleteActiveReport() {
   selectedReport.value = null;
 }
 
+function handleAdminLessonsUpdated(updatedList) {
+  if (Array.isArray(updatedList)) {
+    lessons.value = updatedList;
+    saveCachedLessons(updatedList);
+    hasFetchedLessonsInSession = true;
+  } else {
+    hasFetchedLessonsInSession = false;
+    try {
+      localStorage.removeItem(LESSONS_CACHE_KEY);
+      localStorage.removeItem(LESSONS_CACHE_TS_KEY);
+    } catch {}
+  }
+}
+
+function handleAdminModerationUpdated() {
+  hasFetchedFeedInSession = false;
+  try {
+    localStorage.removeItem(REPORTS_CACHE_KEY);
+    localStorage.removeItem(REPORTS_CACHE_TS_KEY);
+  } catch {}
+  fetchCommunityFeed(true);
+}
+
 function handleDeleteReportById(id) {
   reports.value = reports.value.filter((item) => item.id !== id);
   saveCachedReports(reports.value);
@@ -753,18 +796,56 @@ function handleDeleteReportById(id) {
 
 async function handleLoginSuccess(payload = {}) {
   authPage.value = null;
-  if (payload.role === 'ADMIN') {
+  if (payload.role === 'ADMIN' || (redirectTarget.value === 'admin' && isAdminSession())) {
+    redirectTarget.value = null;
     admin.value = true;
     return;
   }
   await fetchGlobalData(true);
+  const curAqi = aqi.value ?? realtimeData.value?.aqi ?? 100;
+  getHealthRecommendationData(curAqi, userProfileStore.kategori_rentan || 'Umum')
+    .then((rec) => {
+      if (rec) healthData.value = rec;
+    })
+    .catch(() => {});
+
   const dest = payload.target || redirectTarget.value;
   redirectTarget.value = null;
-  if (dest) {
+  if (dest && dest !== 'admin') {
     page.value = dest;
   } else {
     page.value = 'home';
   }
+  window.scrollTo(0, 0);
+}
+
+function openLogin() {
+  redirectTarget.value = null;
+  authPage.value = 'login';
+}
+
+async function handleSavePreferences() {
+  personalized.value = true;
+  const curAqi = aqi.value ?? realtimeData.value?.aqi ?? 100;
+  try {
+    const recRes = await getHealthRecommendationData(
+      curAqi,
+      userProfileStore.kategori_rentan || 'Umum'
+    );
+    if (recRes) {
+      healthData.value = recRes;
+    }
+  } catch {
+    // Abaikan error sementara
+  }
+}
+
+function handleOpenAirDetailFromMap(selectedCity) {
+  if (typeof selectedCity === 'string' && selectedCity.trim() && selectedCity !== city.value) {
+    isLiveTracking.value = false;
+    city.value = selectedCity;
+  }
+  page.value = 'air-detail';
   window.scrollTo(0, 0);
 }
 
@@ -777,6 +858,9 @@ function handleAuthCancel() {
 
 function handleLogout() {
   logoutAccount();
+  hasFetchedProfileInSession = false;
+  hasFetchedFeedInSession = false;
+  hasFetchedLessonsInSession = false;
   notification.value = false;
   article.value = null;
   report.value = false;
@@ -785,26 +869,21 @@ function handleLogout() {
 
   try {
     sessionStorage.removeItem('polusee_active_route');
+    localStorage.removeItem(REPORTS_CACHE_KEY);
+    localStorage.removeItem(REPORTS_CACHE_TS_KEY);
+    localStorage.removeItem(LESSONS_CACHE_KEY);
+    localStorage.removeItem(LESSONS_CACHE_TS_KEY);
   } catch {}
 
-  // Suppress pushState dari watcher saat mengubah state logout
   _suppressHistoryPush = true;
   admin.value = false;
   page.value = 'home';
   authPage.value = 'login';
   _suppressHistoryPush = false;
 
-  // Hapus seluruh riwayat navigasi lama dan ganti dengan /login
-  // sehingga tombol Back browser tidak bisa kembali ke halaman dashboard
   if (typeof window !== 'undefined' && window.history) {
     const loginState = { page: 'home', authPage: 'login', admin: false };
     window.history.replaceState(loginState, '', '/login');
-
-    // Tambahkan penanganan 'go' untuk menggantikan entry lama di stack
-    const depth = window.history.length;
-    for (let i = 0; i < depth; i++) {
-      window.history.pushState(loginState, '', '/login');
-    }
   }
 }
 
@@ -839,17 +918,18 @@ onBeforeUnmount(() => {
     v-if="admin"
     :reports="reports"
     :lessons="lessons"
-    @update-lessons="lessons = $event"
+    @update-lessons="handleAdminLessonsUpdated"
+    @moderation-updated="handleAdminModerationUpdated"
     @delete-report="handleDeleteReportById"
-    @exit="
-      admin = false;
-      authPage = 'login';
-    "
+    @exit="handleLogout"
   />
   <AuthPage
     v-else-if="authPage"
     :mode="authPage"
-    @admin="admin = true"
+    @admin="
+      authPage = null;
+      admin = true;
+    "
     @navigate="authPage = $event"
     @cancel="handleAuthCancel"
     @login="handleLoginSuccess"
@@ -899,14 +979,14 @@ onBeforeUnmount(() => {
               aria-label="Notifikasi kualitas udara"
               @click="notification = !notification"
             >
-              <AppIcon name="bell" /><i />
+              <AppIcon name="bell" /><i v-if="showAlertDot" />
             </button>
             <div v-if="notification" class="notification-panel">
               <strong>Peringatan kualitas udara</strong>
               <p>
-                AQI {{ city }} saat ini {{ aqi }} ({{ realtimeData?.category || 'Sedang' }}).
+                AQI {{ city }} saat ini {{ aqi ?? '--' }} ({{ realtimeData?.category || 'Memuat' }}).
                 {{
-                  aqi > 100
+                  aqi != null && aqi > 100
                     ? 'Kurangi aktivitas luar ruangan, gunakan masker N95.'
                     : 'Kualitas udara relatif baik. Nikmati aktivitas luar dengan bijak.'
                 }}
@@ -932,9 +1012,9 @@ onBeforeUnmount(() => {
             <button
               class="flex items-center gap-1.5 px-3 min-h-[40px] border border-[#aeb9ae] bg-[#fafaf5] text-[#285765] text-xs font-semibold hover:border-[#285765] hover:bg-[#285765] hover:text-[#f8f8f1] transition"
               type="button"
-              :aria-label="userProfileStore.email ? 'Ganti Akun atau Keluar' : 'Masuk ke Akun'"
-              :title="userProfileStore.email ? 'Ganti Akun / Logout' : 'Masuk / Login'"
-              @click="handleLogout"
+              :aria-label="isLoggedIn ? 'Ganti Akun atau Keluar' : 'Masuk ke Akun'"
+              :title="isLoggedIn ? 'Ganti Akun / Logout' : 'Masuk / Login'"
+              @click="isLoggedIn ? handleLogout() : openLogin()"
             >
               <svg
                 width="14"
@@ -949,7 +1029,7 @@ onBeforeUnmount(() => {
               >
                 <path d="M10 17l5-5-5-5M15 12H3M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5" />
               </svg>
-              <span>{{ userProfileStore.email ? 'Keluar' : 'Masuk' }}</span>
+              <span>{{ isLoggedIn ? 'Keluar' : 'Masuk' }}</span>
             </button>
           </div>
         </div>
@@ -960,6 +1040,7 @@ onBeforeUnmount(() => {
           v-if="page === 'education'"
           :lessons="lessons"
           @back="goHome"
+          @require-login="openLogin"
         />
         <HistoryDetail
           v-else-if="page === 'history-detail'"
@@ -982,7 +1063,7 @@ onBeforeUnmount(() => {
           :realtime-data="realtimeData"
           :loading="loadingData || aqi == null || !liveStations?.length"
           @back="goHome"
-          @detail="page = 'air-detail'"
+          @detail="handleOpenAirDetailFromMap"
         />
         <HealthRecommendations
           v-else-if="page === 'health-detail'"
@@ -1088,27 +1169,21 @@ onBeforeUnmount(() => {
                 :loading="loadingData || aqi == null || !liveStations?.length"
                 @update:point="point = $event"
                 @update:zoom="zoom = $event"
-                @open-map-detail="page = 'map-detail'"
+                @open-map-detail="navigateTo('map-detail')"
               />
               <HomeHealthCard
                 :city="city"
                 :aqi="aqi"
                 :health-data="healthData"
                 :loading="loadingData || !healthData || aqi == null"
-                @open-health="
-                  page = 'health-detail';
-                  window.scrollTo(0, 0);
-                "
+                @open-health="navigateTo('health-detail')"
                 @open-profile="navigateTo('profile')"
               />
             </div>
 
             <HomeEducationSection
               :lessons="lessons"
-              @open-education="
-                page = 'education';
-                window.scrollTo(0, 0);
-              "
+              @open-education="navigateTo('education')"
               @select-article="article = $event"
             />
             <FaqSection />
@@ -1119,7 +1194,7 @@ onBeforeUnmount(() => {
             :reports="reports"
             :personalized="personalized"
             @select-report="selectedReport = $event"
-            @save-preferences="personalized = true"
+            @save-preferences="handleSavePreferences"
           />
 
           <CommunityFeed
@@ -1149,8 +1224,7 @@ onBeforeUnmount(() => {
       @next="article = $event"
       @open-education="
         article = null;
-        page = 'education';
-        window.scrollTo(0, 0);
+        navigateTo('education');
       "
     />
 

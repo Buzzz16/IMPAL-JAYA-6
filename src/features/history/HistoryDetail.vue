@@ -18,7 +18,7 @@ const props = defineProps({
   },
   aqi: {
     type: Number,
-    required: true,
+    default: null,
   },
   initialPeriod: {
     type: String,
@@ -101,6 +101,7 @@ watch(
       newVal.series.length > 0
     ) {
       internalHistory.value = newVal;
+      isLoading.value = false;
     }
   }
 );
@@ -108,6 +109,10 @@ watch(
 watch(
   () => props.city,
   async () => {
+    if (props.historyData?.city === props.city && props.historyData?.period === period.value) {
+      internalHistory.value = props.historyData;
+      return;
+    }
     await loadHistoryData(period.value);
   }
 );
@@ -117,7 +122,12 @@ watch(
   async (newP) => {
     if (newP && newP !== period.value) {
       period.value = newP;
-      await loadHistoryData(newP);
+      if (props.historyData?.period === newP && props.historyData?.series?.length > 0) {
+        internalHistory.value = props.historyData;
+        isLoading.value = false;
+      } else {
+        await loadHistoryData(newP);
+      }
     }
   }
 );
@@ -132,8 +142,13 @@ async function handleSelectPeriod(newPeriod) {
   }
   period.value = newPeriod;
   active.value = null;
+  isLoading.value = true;
   emit('change-period', newPeriod);
-  await loadHistoryData(newPeriod);
+  // Parent (App.vue) akan memperbarui props.historyData melalui watch(period).
+  // Fallback hanya jika parent tidak memasok props.historyData.
+  if (!props.historyData) {
+    await loadHistoryData(newPeriod);
+  }
 }
 
 const activeHistory = computed(() => {
@@ -163,7 +178,7 @@ const data = computed(() => {
     activeHistory.value.series.length > 0
   ) {
     return activeHistory.value.series.map((item, index) => {
-      const val = Number(item.nilai_aqi != null ? item.nilai_aqi : props.aqi);
+      const val = Number(item.nilai_aqi != null ? item.nilai_aqi : (props.aqi ?? 0));
       const cat = item.kategori_level || getAqiCategory(val);
       const theme = getAqiColor(val);
       return {
@@ -186,19 +201,19 @@ const count = computed(() => data.value.length);
 
 const average = computed(() => {
   if (activeHistory.value?.avg != null) return Math.round(Number(activeHistory.value.avg));
-  if (values.value.length === 0) return props.aqi;
+  if (values.value.length === 0) return props.aqi ?? 0;
   return Math.round(values.value.reduce((sum, value) => sum + value, 0) / values.value.length);
 });
 
 const min = computed(() => {
   if (activeHistory.value?.min != null) return Number(activeHistory.value.min);
-  if (values.value.length === 0) return props.aqi;
+  if (values.value.length === 0) return props.aqi ?? 0;
   return Math.min(...values.value);
 });
 
 const max = computed(() => {
   if (activeHistory.value?.max != null) return Number(activeHistory.value.max);
-  if (values.value.length === 0) return props.aqi;
+  if (values.value.length === 0) return props.aqi ?? 0;
   return Math.max(...values.value);
 });
 
@@ -381,7 +396,7 @@ const statsList = computed(() => {
           <polyline v-if="points" :points="points" class="history-data-line" />
 
           <!-- Titik-Titik Data Interaktif & Label Sumbu X -->
-          <g v-for="(item, index) in data" :key="item.label">
+          <g v-for="(item, index) in data" :key="`${item.waktuUkur || item.label}-${index}`">
             <circle
               :cx="x(index)"
               :cy="y(item.value)"
@@ -417,7 +432,7 @@ const statsList = computed(() => {
             @change="active = $event.target.value === '' ? null : Number($event.target.value)"
           >
             <option value="">Pilih titik data</option>
-            <option v-for="(item, index) in data" :key="item.label" :value="index">
+            <option v-for="(item, index) in data" :key="`${item.waktuUkur || item.label}-${index}`" :value="index">
               {{ item.label }} · AQI {{ item.value }} ({{ item.kategori }})
             </option>
           </select>
@@ -494,7 +509,7 @@ const statsList = computed(() => {
             </tr>
             <tr
               v-for="(item, index) in data"
-              :key="item.label"
+              :key="`${item.waktuUkur || item.label}-${index}`"
               :class="active === index ? 'history-selected-row' : ''"
               style="cursor: pointer;"
               @click="active = index"

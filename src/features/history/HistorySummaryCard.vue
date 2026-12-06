@@ -208,8 +208,11 @@ const chartTheme = computed(() => {
 
 function handleMouseMove(event) {
   if (isLoading.value || !svgContainer.value || activeSeries.value.length === 0) return;
+  const clientX = event.touches?.[0]?.clientX ?? event.clientX;
+  if (clientX == null || Number.isNaN(clientX)) return;
   const rect = svgContainer.value.getBoundingClientRect();
-  const mouseX = Math.max(0, Math.min(event.clientX - rect.left, rect.width));
+  if (!rect.width) return;
+  const mouseX = Math.max(0, Math.min(clientX - rect.left, rect.width));
   const ratio = mouseX / rect.width;
   const index = Math.round(ratio * (activeSeries.value.length - 1));
   const pt = activeSeries.value[index];

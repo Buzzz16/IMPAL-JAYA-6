@@ -744,7 +744,7 @@ function handleChartMouseLeave() {
           </div>
         </div>
 
-        <button class="primary-button station-detail-button" @click="emit('detail')">
+        <button class="primary-button station-detail-button" @click="emit('detail', station.cityName || city)">
           Lihat detail kota &amp; prakiraan
         </button>
 
@@ -783,7 +783,7 @@ function handleChartMouseLeave() {
         </div>
 
         <!-- KANVAS PETA -->
-        <div class="station-map-world" :style="{ transform: `scale(${zoom})` }">
+        <div class="station-map-world">
           <!-- Peta Interaktif OpenStreetMap API (Leaflet) Merender Seluruh Titik Indonesia -->
           <OpenStreetMapCanvas
             :city="station.cityName || city"

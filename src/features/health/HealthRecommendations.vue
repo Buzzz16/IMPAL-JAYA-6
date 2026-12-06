@@ -57,13 +57,18 @@ const status = computed(() =>
               : 'Berbahaya'
 );
 
+const personalizedGroup = computed(() => {
+  const g = props.healthData?.kategori_rentan || '';
+  return g && g !== 'Umum' ? g : '';
+});
+
 const recommendations = computed(() => {
   if (props.healthData?.rekomendasi) {
     const r = props.healthData.rekomendasi;
     return [
       {
         icon: 'exercise',
-        title: props.aqi > 100 ? 'Kurangi aktivitas di luar ruangan.' : 'Aktivitas fisik di luar ruangan.',
+        title: (props.aqi ?? 0) > 100 ? 'Kurangi aktivitas di luar ruangan.' : 'Aktivitas fisik di luar ruangan.',
         text: r.saran_aktivitas_luar,
       },
       {
@@ -74,12 +79,17 @@ const recommendations = computed(() => {
       {
         icon: 'window',
         title: 'Ventilasi & ruangan dalam.',
-        text: props.aqi > 100 ? 'Tutup ventilasi dan jendela saat siang/sore hari, gunakan pembersih udara jika tersedia.' : 'Buka jendela saat pagi hari untuk sirkulasi udara segar di dalam rumah.',
+        text:
+          (props.aqi ?? 0) > 100
+            ? 'Tutup ventilasi dan jendela saat siang/sore hari, gunakan pembersih udara jika tersedia.'
+            : 'Buka jendela saat pagi hari untuk sirkulasi udara segar di dalam rumah.',
       },
       {
         icon: 'vulnerable',
-        title: 'Perhatian khusus kelompok rentan.',
-        text: r.saran_kelompok_rentan,
+        title: personalizedGroup.value
+          ? `Perhatian khusus (${personalizedGroup.value}).`
+          : 'Perhatian khusus kelompok rentan.',
+        text: r.saran_personal || r.saran_kelompok_rentan,
       },
     ];
   }
@@ -210,7 +220,13 @@ const guides = [
         <h1 ref="heading" tabindex="-1">Napas lebih aman.<br />Langkah lebih bijak.</h1>
         <p>Panduan aktivitas dan perlindungan sehari-hari di {{ city }}.</p>
       </div>
-      <span class="detail-demo">BERDASARKAN DATA AQI DEMO</span>
+      <span class="detail-demo">
+        {{
+          personalizedGroup
+            ? `DIPERSONALISASI · ${personalizedGroup.toUpperCase()}`
+            : 'BERDASARKAN DATA AQI AKTUAL'
+        }}
+      </span>
     </div>
     <section class="health-summary">
       <div>
@@ -227,12 +243,12 @@ const guides = [
         </p>
       </div>
       <div class="health-summary-number">
-        <strong>{{ aqi }}</strong>
-        <span>US AQI · DEMO</span>
+        <strong>{{ aqi ?? '--' }}</strong>
+        <span>US AQI · AKTUAL</span>
       </div>
     </section>
     <div class="health-section-intro">
-      <span class="eyebrow">ENAM LANGKAH UNTUK HARI INI</span>
+      <span class="eyebrow">{{ recommendations.length }} LANGKAH UNTUK HARI INI</span>
       <h2>Perlindungan dimulai dari kebiasaan.</h2>
     </div>
     <div v-if="isLoading" class="health-grid">
@@ -256,7 +272,7 @@ const guides = [
         </div>
         <h2>{{ item.title }}</h2>
         <p>{{ item.text }}</p>
-        <ul>
+        <ul v-if="item.steps && item.steps.length">
           <li v-for="step in item.steps" :key="step">{{ step }}</li>
         </ul>
         <a v-if="item.guide" class="text-link" :href="`#${item.guide}`">{{ item.link }} ↓</a>
@@ -283,7 +299,7 @@ const guides = [
       <button class="primary-button" @click="emit('profile')">Buka Profil</button>
     </section>
     <p class="health-disclaimer">
-      Panduan ini bersifat umum dan edukatif, bukan diagnosis atau pengganti saran dokter. Data AQI masih demonstrasi. Jika mengalami sesak berat, nyeri dada, atau gejala memburuk, segera cari pertolongan medis.
+      Panduan ini bersifat umum dan edukatif, bukan diagnosis atau pengganti saran dokter. Jika mengalami sesak berat, nyeri dada, atau gejala memburuk, segera cari pertolongan medis.
     </p>
   </div>
 </template>

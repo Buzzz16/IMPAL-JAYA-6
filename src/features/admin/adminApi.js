@@ -28,8 +28,10 @@ export function fetchAdminAqiList(params = {}) {
   return apiRequest(`/admin/aqi${toQueryString(params)}`);
 }
 
-export function fetchAdminLiveAqi(lokasi = 'Samarinda') {
-  return apiRequest(`/admin/aqi/live${toQueryString({ lokasi })}`);
+export function fetchAdminLiveAqi(lokasi = 'Samarinda', { refresh = false } = {}) {
+  return apiRequest(
+    `/admin/aqi/live${toQueryString({ lokasi, refresh: refresh ? 'true' : '' })}`
+  );
 }
 
 export function fetchAdminAqiDetail(id) {

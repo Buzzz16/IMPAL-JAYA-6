@@ -7,7 +7,7 @@
  * mendukung CRUD penuh, pencarian lokasi, filter kategori & periode, serta sort.
  * ============================================================================
  */
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue';
 import AppIcon from '../../../components/common/AppIcon.vue';
 import OpenStreetMapCanvas from '../../../components/common/OpenStreetMapCanvas.vue';
 import AdminConfirmDialog from '../components/AdminConfirmDialog.vue';
@@ -52,7 +52,65 @@ const filters = reactive({
 const liveCity = ref('Samarinda');
 const liveData = ref(null);
 const loadingLive = ref(false);
+const liveError = ref('');
 const syncingLive = ref(false);
+
+let searchDebounceTimer = null;
+let listRequestSeq = 0;
+
+const quotaInfo = computed(() => liveData.value?.quota || null);
+
+const quotaStatusBadge = computed(() => {
+  const q = quotaInfo.value;
+  if (!q) {
+    return {
+      text: 'MEMERIKSA STATUS API...',
+      cls: 'bg-[#1d424e] text-[#e1ecee] border-[#f8f8f1]/30',
+    };
+  }
+  if (q.exhausted || q.state === 'API_KEY_INVALID') {
+    return {
+      text: q.status_label?.toUpperCase() || 'KUOTA HABIS',
+      cls: 'bg-[#b42318] text-white border-[#fca5a5]',
+    };
+  }
+  if (q.state === 'RATE_LIMITED_MINUTE' && q.in_cooldown) {
+    return {
+      text: `LIMIT MENIT · COOLDOWN ${q.cooldown_remaining_sec}D`,
+      cls: 'bg-[#b45309] text-white border-[#fcd34d]',
+    };
+  }
+  if (q.state === 'LOW_QUOTA') {
+    return {
+      text: 'KUOTA MENIPIS',
+      cls: 'bg-[#d97706] text-white border-[#fde68a]',
+    };
+  }
+  if (q.state === 'ACTIVE') {
+    return {
+      text: 'AKTIF · KUOTA TERSEDIA',
+      cls: 'bg-[#1f6f43] text-white border-[#86efac]',
+    };
+  }
+  if (q.state === 'DISABLED') {
+    return {
+      text: 'IQAIR DINONAKTIFKAN',
+      cls: 'bg-[#475569] text-white border-[#cbd5e1]',
+    };
+  }
+  return {
+    text: (q.status_label || 'BELUM DICEK').toUpperCase(),
+    cls: 'bg-[#1d424e] text-[#edce7e] border-[#edce7e]/40',
+  };
+});
+
+const quotaBarColor = computed(() => {
+  const q = quotaInfo.value;
+  if (!q || q.exhausted) return '#ef4444';
+  if (q.percent_remaining != null && q.percent_remaining <= 10) return '#f59e0b';
+  if (q.percent_remaining != null && q.percent_remaining <= 30) return '#edce7e';
+  return '#4ade80';
+});
 
 // Modal Tambah / Edit State
 const formModalOpen = ref(false);
@@ -112,6 +170,7 @@ function applyCityPreset(cityName) {
 }
 
 async function loadAqiList() {
+  const currentSeq = ++listRequestSeq;
   loading.value = true;
   loadError.value = '';
   try {
@@ -125,20 +184,38 @@ async function loadAqiList() {
       sortDir: filters.sortDir,
       limit: 150,
     });
-    items.value = res?.list_data_aqi || [];
-    totalItems.value = Number(res?.total ?? items.value.length);
+    if (currentSeq !== listRequestSeq) return;
+    const result = res?.data ?? res;
+    const list = Array.isArray(result)
+      ? result
+      : result?.items ?? result?.list_data_aqi ?? [];
+    items.value = list;
+    totalItems.value = Number(result?.total ?? list.length);
   } catch (err) {
+    if (currentSeq !== listRequestSeq) return;
     loadError.value = err.message || 'Gagal memuat daftar pengukuran AQI dari database.';
   } finally {
-    loading.value = false;
+    if (currentSeq === listRequestSeq) {
+      loading.value = false;
+    }
   }
 }
 
-async function loadLiveExternalSensor() {
+function handleSearchInput() {
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+  searchDebounceTimer = setTimeout(() => {
+    loadAqiList();
+  }, 300);
+}
+
+async function loadLiveExternalSensor(forceRefresh = false) {
   loadingLive.value = true;
+  liveError.value = '';
   try {
-    liveData.value = await fetchAdminLiveAqi(liveCity.value);
+    const res = await fetchAdminLiveAqi(liveCity.value, { refresh: forceRefresh });
+    liveData.value = res?.data ?? res ?? null;
   } catch (err) {
+    liveError.value = err.message || 'Gagal memuat status sensor eksternal.';
     emit('notify', {
       type: 'error',
       title: 'Sensor Eksternal',
@@ -360,7 +437,14 @@ function formatDateTime(ts) {
 }
 
 onMounted(async () => {
-  await Promise.all([loadAqiList(), loadLiveExternalSensor()]);
+  await Promise.all([loadAqiList(), loadLiveExternalSensor(false)]);
+});
+
+onBeforeUnmount(() => {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
 });
 </script>
 
@@ -370,9 +454,19 @@ onMounted(async () => {
     <section class="border border-[#263b3e] bg-[#285765] p-5 sm:p-6 text-[#f8f8f1] shadow-[4px_4px_0_#edce7e]">
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <span class="inline-flex items-center gap-2 bg-[#edce7e] px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wider text-[#263b3e]">
-            INTEGRASI SENSOR EKSTERNAL · IQAIR LIVE API
-          </span>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="inline-flex items-center gap-2 bg-[#edce7e] px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wider text-[#263b3e]">
+              INTEGRASI SENSOR EKSTERNAL · IQAIR LIVE API
+            </span>
+            <span
+              :class="[
+                'inline-flex items-center gap-1.5 border px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider',
+                quotaStatusBadge.cls,
+              ]"
+            >
+              {{ quotaStatusBadge.text }}
+            </span>
+          </div>
           <h2 class="mt-2 text-xl font-bold text-[#f8f8f1]">
             Pemantauan Sensor Udara Eksternal &amp; Kalibrasi Basis Data
           </h2>
@@ -387,7 +481,7 @@ onMounted(async () => {
             v-model="liveCity"
             aria-label="Pilih kota sensor eksternal"
             class="border border-[#f8f8f1]/40 bg-[#1d424e] px-3 py-2 text-xs font-semibold text-[#f8f8f1]"
-            @change="loadLiveExternalSensor"
+            @change="loadLiveExternalSensor(false)"
           >
             <option v-for="c in presetCities" :key="c" :value="c">{{ c }}</option>
           </select>
@@ -395,10 +489,11 @@ onMounted(async () => {
             type="button"
             class="inline-flex items-center gap-1.5 border border-[#f8f8f1]/50 bg-transparent px-3.5 py-2 text-xs font-bold text-[#f8f8f1] hover:bg-[#f8f8f1]/15 cursor-pointer"
             :disabled="loadingLive"
-            @click="loadLiveExternalSensor"
+            title="Paksa pengecekan langsung ke IQAir API untuk melihat angka & sisa kuota terbaru"
+            @click="loadLiveExternalSensor(true)"
           >
             <AppIcon name="refresh" :size="14" />
-            <span>{{ loadingLive ? 'Memuat...' : 'Cek Sensor' }}</span>
+            <span>{{ loadingLive ? 'Memeriksa...' : 'Cek Sensor & Kuota' }}</span>
           </button>
           <button
             type="button"
@@ -412,8 +507,109 @@ onMounted(async () => {
         </div>
       </div>
 
+      <!-- Error Live Sensor -->
       <div
-        v-if="liveData"
+        v-if="liveError"
+        class="mt-4 flex items-center gap-2 border border-[#fca5a5] bg-[#7f1d1d]/85 px-3.5 py-2.5 text-xs text-white"
+        role="alert"
+      >
+        <AppIcon name="alert" :size="15" />
+        <span>{{ liveError }}</span>
+      </div>
+
+      <!-- Banner Peringatan Jika Kuota Habis / Limit Menit / Mode Fallback -->
+      <div
+        v-else-if="liveData && (quotaInfo?.exhausted || quotaInfo?.in_cooldown || liveData.source !== 'IQAIR_LIVE_API')"
+        :class="[
+          'mt-4 flex flex-wrap items-center justify-between gap-2 border px-3.5 py-2.5 text-xs',
+          quotaInfo?.exhausted || quotaInfo?.state === 'API_KEY_INVALID'
+            ? 'border-[#fca5a5] bg-[#7f1d1d]/90 text-white'
+            : 'border-[#edce7e] bg-[#17353f] text-[#fef3c7]',
+        ]"
+        role="status"
+      >
+        <div class="flex items-center gap-2">
+          <AppIcon name="alert" :size="15" />
+          <span>
+            <strong>{{ liveData.status_sinkronisasi }}:</strong>
+            {{
+              quotaInfo?.last_error_message ||
+              (liveData.source === 'DATABASE_LAST_VERIFIED'
+                ? 'Menampilkan catatan terverifikasi terakhir dari database riwayat_aqi_log.'
+                : 'Menampilkan data fallback terkalibrasi.')
+            }}
+          </span>
+        </div>
+        <span v-if="quotaInfo?.last_error_code" class="font-mono text-[10px] opacity-90">
+          kode: {{ quotaInfo.last_error_code }}
+        </span>
+      </div>
+
+      <!-- Status Kuota API IQAir (Real-Time dari Header x-ratelimit-*) -->
+      <div
+        v-if="quotaInfo"
+        class="mt-4 border border-[#f8f8f1]/20 bg-[#17353f] p-3.5 text-xs"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-[10px] font-extrabold uppercase tracking-wider text-[#b7cfd3]">
+              KUOTA API IQAIR:
+            </span>
+            <strong
+              v-if="quotaInfo.limit != null && quotaInfo.remaining != null"
+              class="font-mono text-sm text-[#edce7e]"
+            >
+              {{ quotaInfo.remaining.toLocaleString('id-ID') }} / {{ quotaInfo.limit.toLocaleString('id-ID') }} tersisa
+            </strong>
+            <strong v-else class="text-white">
+              {{ quotaInfo.status_label }}
+            </strong>
+            <span
+              v-if="quotaInfo.percent_remaining != null"
+              class="text-[11px] text-[#d3e4e7]"
+            >
+              ({{ quotaInfo.percent_remaining }}% · terpakai {{ (quotaInfo.used ?? 0).toLocaleString('id-ID') }})
+            </span>
+          </div>
+          <div class="text-[11px] text-[#b7cfd3]">
+            <span v-if="quotaInfo.exhausted" class="font-bold text-[#fca5a5]">
+              Kuota API sudah habis / tidak dapat dipakai
+            </span>
+            <span v-else-if="quotaInfo.in_cooldown" class="font-bold text-[#fde68a]">
+              Jeda otomatis limit menit ({{ quotaInfo.cooldown_remaining_sec }} detik lagi)
+            </span>
+            <span v-else-if="quotaInfo.last_checked_at">
+              Dicek: {{ formatDateTime(quotaInfo.last_checked_at) }}
+            </span>
+            <span v-else>
+              Klik "Cek Sensor &amp; Kuota" untuk membaca sisa kuota terbaru
+            </span>
+          </div>
+        </div>
+        <div
+          v-if="quotaInfo.limit != null && quotaInfo.remaining != null"
+          class="mt-2 h-1.5 w-full bg-[#285765] overflow-hidden"
+        >
+          <div
+            class="h-full transition-all duration-300"
+            :style="{
+              width: `${Math.min(100, Math.max(0, quotaInfo.percent_remaining ?? 0))}%`,
+              backgroundColor: quotaBarColor,
+            }"
+          />
+        </div>
+      </div>
+
+      <!-- Loading Skeleton Live Sensor -->
+      <div
+        v-if="loadingLive && !liveData"
+        class="mt-4 grid grid-cols-2 gap-3 border-t border-[#f8f8f1]/20 pt-4 sm:grid-cols-5"
+      >
+        <div v-for="i in 5" :key="i" class="h-18 bg-[#1d424e] animate-pulse" />
+      </div>
+
+      <div
+        v-else-if="liveData"
         class="mt-4 grid grid-cols-2 gap-3 border-t border-[#f8f8f1]/20 pt-4 sm:grid-cols-5 text-xs"
       >
         <div class="bg-[#1d424e] p-3">
@@ -475,7 +671,7 @@ onMounted(async () => {
               type="search"
               placeholder="Contoh: Samarinda, Jakarta..."
               class="w-full border border-[#aeb9ae] bg-[#f8f8f1] px-3 py-2 text-xs text-[#263b3e]"
-              @input="loadAqiList"
+              @input="handleSearchInput"
             />
           </div>
         </label>

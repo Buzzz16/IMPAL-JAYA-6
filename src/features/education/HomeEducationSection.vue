@@ -9,6 +9,7 @@
 import { computed } from 'vue';
 import AppIcon from '../../components/common/AppIcon.vue';
 import { HOME_ARTICLES } from '../aqi/aqiData';
+import { cleanEducationText, resolveEducationVisual } from './educationVisuals';
 
 const props = defineProps({
   lessons: {
@@ -21,14 +22,17 @@ defineEmits(['open-education', 'select-article']);
 
 const displayArticles = computed(() => {
   if (props.lessons && props.lessons.length > 0) {
-    return props.lessons.slice(0, 3).map((l, idx) => ({
-      type: idx === 0 ? 'aqi' : idx === 1 ? 'mask' : 'photo',
-      category: l.topic || l.kategori_topik || 'Kenali Udara',
-      title: l.title || l.judul_konten || 'Materi Edukasi Udara',
-      time: `${l.minutes || 4} mnt baca`,
-      cover: l.cover || l.media_url,
-      summary: l.summary || l.isi_materi,
-    }));
+    return props.lessons.slice(0, 3).map((l) => {
+      const visual = resolveEducationVisual(l);
+      return {
+        type: visual.type,
+        category: l.topic || l.kategori_topik || 'Kenali Udara',
+        title: l.title || l.judul_konten || 'Materi Edukasi Udara',
+        time: `${l.minutes || l.estimasi_menit || 4} mnt baca`,
+        cover: visual.cover,
+        summary: cleanEducationText(l.summary || l.isi_materi),
+      };
+    });
   }
   return HOME_ARTICLES;
 });

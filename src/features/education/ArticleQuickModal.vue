@@ -9,6 +9,7 @@
 import { computed } from 'vue';
 import AppIcon from '../../components/common/AppIcon.vue';
 import { HOME_ARTICLES } from '../aqi/aqiData';
+import { cleanEducationText, resolveEducationVisual } from './educationVisuals';
 
 const props = defineProps({
   articleIndex: {
@@ -23,13 +24,7 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'next', 'prev', 'open-education']);
 
-function cleanText(str) {
-  if (!str) return '';
-  return String(str)
-    .replace(/\\r\\n/g, '\n')
-    .replace(/\\n/g, '\n')
-    .replace(/\r\n/g, '\n');
-}
+const cleanText = cleanEducationText;
 
 const totalArticles = computed(() => {
   if (props.lessons && props.lessons.length > 0) {
@@ -68,9 +63,10 @@ const activeArticle = computed(() => {
       displayParagraphs = paragraphs.slice(1);
     }
 
-    const type = props.articleIndex === 0 ? 'aqi' : props.articleIndex === 1 ? 'mask' : 'photo';
-    const cover = l.cover || l.media_url || 'https://images.unsplash.com/photo-1476231682828-37e571bc172f?auto=format&fit=crop&w=1200&q=80';
-    const time = `${l.minutes || 4} mnt baca`;
+    const visual = resolveEducationVisual(l);
+    const type = visual.type;
+    const cover = visual.cover;
+    const time = `${l.minutes || l.estimasi_menit || 4} mnt baca`;
 
     return {
       category,

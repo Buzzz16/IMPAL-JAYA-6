@@ -8,7 +8,9 @@
  * ============================================================================
  */
 import { ref, reactive, computed, nextTick } from 'vue';
+import AppIcon from '../../components/common/AppIcon.vue';
 import { initialLessons, initialLessonReviews } from './educationData';
+import { cleanEducationText, resolveEducationVisual } from './educationVisuals';
 import { apiRequest } from '../../services/apiClient';
 import { userProfileStore } from '../auth/authStore';
 
@@ -19,7 +21,7 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(['back']);
+const emit = defineEmits(['back', 'require-login']);
 
 const query = ref('');
 const topic = ref('Semua topik');
@@ -31,6 +33,9 @@ const readingTitle = ref(null);
 
 // State Ulasan Edukasi (UC-06) & Edit Ulasan (UC-07)
 const reviewsByLesson = reactive({ ...initialLessonReviews });
+const loadingReviews = ref(false);
+const submittingReview = ref(false);
+const savingEdit = ref(false);
 const newReviewText = ref('');
 const newReviewRating = ref(5);
 const reviewError = ref('');
@@ -38,13 +43,75 @@ const editingReviewId = ref(null);
 const editingReviewText = ref('');
 const editingReviewRating = ref(5);
 
+const isLoggedIn = computed(() => Boolean(userProfileStore.id_akun || userProfileStore.email));
+
+function formatReviewDate(value) {
+  if (!value) return 'Baru saja';
+  try {
+    return new Date(value).toLocaleDateString('id-ID', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+  } catch {
+    return 'Baru saja';
+  }
+}
+
+function mapApiReview(r) {
+  const isOwner = Boolean(
+    userProfileStore.id_akun && r.id_user && String(r.id_user) === String(userProfileStore.id_akun)
+  );
+  const rawUsername = r.username ? String(r.username).trim() : '';
+  const handle = rawUsername
+    ? rawUsername.startsWith('@')
+      ? rawUsername
+      : `@${rawUsername}`
+    : '';
+  return {
+    id_ulasan: r.id_ulasan,
+    id_konten: r.id_konten,
+    id_user: r.id_user,
+    author: r.nama_lengkap || 'Pengguna PoluSee',
+    handle,
+    isOwner,
+    rating: Number(r.rating) || 5,
+    isi_ulasan: r.isi_ulasan || '',
+    is_edited: Boolean(r.is_edited),
+    updated_at: formatReviewDate(r.updated_at || r.created_at),
+  };
+}
+
 const topics = computed(() => [
   'Semua topik',
   ...new Set(props.lessons.map((item) => item.topic)),
 ]);
 
+function normalizeLessonForView(item) {
+  const cleanSections = (Array.isArray(item.sections) ? item.sections : [])
+    .map((s) => cleanEducationText(s).trim())
+    .filter(Boolean);
+  const rawSummary = cleanEducationText(item.summary || item.ringkasan || '').trim();
+  const fallbackSummary = cleanSections[0] || '';
+  const summary = rawSummary
+    ? rawSummary.replace(/\n+/g, ' ')
+    : fallbackSummary;
+  return {
+    ...item,
+    sections: cleanSections.length > 0 ? cleanSections : (summary ? [summary] : []),
+    summary,
+    visual: resolveEducationVisual(item),
+  };
+}
+
+const normalizedLessons = computed(() => props.lessons.map(normalizeLessonForView));
+
+const selectedVisual = computed(() =>
+  selected.value ? resolveEducationVisual(selected.value) : null
+);
+
 const results = computed(() => {
-  const filtered = props.lessons.filter(
+  const filtered = normalizedLessons.value.filter(
     (item) =>
       (topic.value === 'Semua topik' || item.topic === topic.value) &&
       (audience.value === 'Semua pembaca' || item.audience === audience.value) &&
@@ -83,45 +150,82 @@ async function openLesson(item) {
   window.scrollTo(0, 0);
   await nextTick();
   readingTitle.value?.focus();
+
+  const numericId = Number(item?.id);
+  if (Number.isInteger(numericId) && numericId > 0) {
+    loadingReviews.value = true;
+    try {
+      const res = await apiRequest(`/edukasi/${numericId}`);
+      if (Array.isArray(res?.ulasan)) {
+        reviewsByLesson[item.id] = res.ulasan.map(mapApiReview);
+      }
+    } catch (err) {
+      console.warn('[EducationPage] Gagal memuat ulasan dari backend:', err.message);
+    } finally {
+      loadingReviews.value = false;
+    }
+  }
 }
 
 // UC-06: Kirim Ulasan & Rating pada Materi Edukasi
 async function submitReview() {
   reviewError.value = '';
-  if (!newReviewText.value.trim()) {
+  if (!isLoggedIn.value) {
+    reviewError.value = 'Silakan masuk terlebih dahulu untuk mengirim ulasan.';
+    return;
+  }
+  const text = newReviewText.value.trim();
+  if (!text) {
     reviewError.value = 'Isi ulasan tidak boleh kosong.';
     return;
   }
   const lessonId = selected.value.id;
-  const created = {
-    id_ulasan: `rev-${Date.now()}`,
-    id_konten: lessonId,
-    author: userProfileStore.nama_lengkap,
-    handle: userProfileStore.username,
-    isOwner: true,
-    rating: Number(newReviewRating.value),
-    isi_ulasan: newReviewText.value.trim(),
-    is_edited: false,
-    updated_at: 'Baru saja',
-  };
+  const rating = Number(newReviewRating.value);
 
-  if (!reviewsByLesson[lessonId]) {
-    reviewsByLesson[lessonId] = [];
-  }
-  reviewsByLesson[lessonId].unshift(created);
-  newReviewText.value = '';
-  newReviewRating.value = 5;
-
+  submittingReview.value = true;
   try {
-    await apiRequest(`/edukasi/${lessonId}/ulasan`, {
+    const res = await apiRequest(`/edukasi/${lessonId}/ulasan`, {
       method: 'POST',
       body: JSON.stringify({
-        isi_ulasan: created.isi_ulasan,
-        rating: created.rating,
+        isi_ulasan: text,
+        rating,
       }),
     });
-  } catch {
-    // Tersimpan di sesi state apabila backend belum aktif
+    const serverRow = res?.ulasan_baru;
+    const created = serverRow
+      ? {
+          ...mapApiReview({
+            ...serverRow,
+            id_user: serverRow.id_user || userProfileStore.id_akun,
+            nama_lengkap: serverRow.nama_lengkap || userProfileStore.nama_lengkap || 'Pengguna PoluSee',
+            username: serverRow.username || userProfileStore.username || '',
+          }),
+          isOwner: true,
+          updated_at: 'Baru saja',
+        }
+      : {
+          id_ulasan: `rev-${Date.now()}`,
+          id_konten: lessonId,
+          id_user: userProfileStore.id_akun,
+          author: userProfileStore.nama_lengkap || 'Pengguna PoluSee',
+          handle: userProfileStore.username || '',
+          isOwner: true,
+          rating,
+          isi_ulasan: text,
+          is_edited: false,
+          updated_at: 'Baru saja',
+        };
+
+    if (!reviewsByLesson[lessonId]) {
+      reviewsByLesson[lessonId] = [];
+    }
+    reviewsByLesson[lessonId].unshift(created);
+    newReviewText.value = '';
+    newReviewRating.value = 5;
+  } catch (err) {
+    reviewError.value = err.message || 'Gagal mengirim ulasan. Pastikan Anda sudah masuk.';
+  } finally {
+    submittingReview.value = false;
   }
 }
 
@@ -141,27 +245,32 @@ function cancelEditReview() {
 
 // UC-07: Simpan Perubahan Edit Konten (Ulasan Edukasi)
 async function saveEditReview(rev) {
-  if (!editingReviewText.value.trim()) {
+  const nextText = editingReviewText.value.trim();
+  if (!nextText) {
     reviewError.value = 'Isi konten ulasan tidak boleh kosong.';
     return;
   }
-  rev.isi_ulasan = editingReviewText.value.trim();
-  rev.rating = Number(editingReviewRating.value);
-  rev.is_edited = true;
-  rev.updated_at = 'Baru saja';
-  editingReviewId.value = null;
+  const nextRating = Number(editingReviewRating.value);
   reviewError.value = '';
+  savingEdit.value = true;
 
   try {
     await apiRequest(`/edukasi/ulasan/${rev.id_ulasan}`, {
       method: 'PUT',
       body: JSON.stringify({
-        isi_ulasan: rev.isi_ulasan,
-        rating: rev.rating,
+        isi_ulasan: nextText,
+        rating: nextRating,
       }),
     });
-  } catch {
-    // Tersimpan pada sesi lokal apabila backend belum aktif
+    rev.isi_ulasan = nextText;
+    rev.rating = nextRating;
+    rev.is_edited = true;
+    rev.updated_at = 'Baru saja';
+    editingReviewId.value = null;
+  } catch (err) {
+    reviewError.value = err.message || 'Gagal menyimpan perubahan ulasan.';
+  } finally {
+    savingEdit.value = false;
   }
 }
 </script>
@@ -173,8 +282,26 @@ async function saveEditReview(rev) {
     </button>
 
     <article v-if="selected" class="education-reading secondary-panel">
+      <div
+        v-if="selectedVisual"
+        :class="`article-art education-reading-art ${selectedVisual.type}`"
+      >
+        <template v-if="selectedVisual.type === 'aqi'">
+          <span class="art-mini">AIR QUALITY INDEX</span>
+          <span class="art-aqi">AQI<span>?</span></span>
+          <div class="art-scale"><i /><i /><i /><i /><i /></div>
+        </template>
+        <template v-else-if="selectedVisual.type === 'mask'">
+          <AppIcon name="mask" :size="95" />
+          <span class="art-caption">BREATHE SAFER.</span>
+          <div class="art-orbit" />
+        </template>
+        <template v-else>
+          <img :src="selectedVisual.cover" :alt="selected.title" />
+          <span class="photo-credit">PoluSee Edukasi</span>
+        </template>
+      </div>
       <span class="eyebrow">{{ selected.topic.toUpperCase() }} / {{ selected.minutes }} MENIT BACA</span>
-      <img v-if="selected.cover" width="800" height="360" class="admin-form-cover" :src="selected.cover" :alt="selected.title" />
       <h1 ref="readingTitle" tabindex="-1">{{ selected.title }}</h1>
       <p>{{ selected.summary }}</p>
 
@@ -213,7 +340,7 @@ async function saveEditReview(rev) {
       <!-- UC-06 (View & Ulas Konten Edukasi) & UC-07 (Edit Konten Ulasan) sesuai SKPL-1000 -->
       <section>
         <span class="eyebrow">ULASAN &amp; TANGGAPAN PEMBACA</span>
-        <form @submit.prevent="submitReview">
+        <form v-if="isLoggedIn" @submit.prevent="submitReview">
           <div class="admin-form-grid">
             <label class="form-label">
               Rating materi
@@ -235,8 +362,21 @@ async function saveEditReview(rev) {
             />
           </label>
           <p v-if="reviewError" class="admin-danger" role="alert">{{ reviewError }}</p>
-          <button type="submit" class="primary-button">Kirim Ulasan</button>
+          <button type="submit" class="primary-button" :disabled="submittingReview">
+            {{ submittingReview ? 'Mengirim...' : 'Kirim Ulasan' }}
+          </button>
         </form>
+        <div v-else class="article-note flex items-center justify-between gap-3 flex-wrap">
+          <span>Masuk ke akun PoluSee untuk menulis atau mengedit ulasan materi ini.</span>
+          <button type="button" class="primary-button" @click="emit('require-login')">
+            Masuk untuk Mengulas
+          </button>
+        </div>
+
+        <p v-if="loadingReviews" class="text-xs text-[#54615b] my-3">Memuat ulasan pembaca...</p>
+        <p v-else-if="currentReviews.length === 0" class="text-xs text-[#54615b] my-3">
+          Belum ada ulasan untuk materi ini. Jadilah yang pertama berbagi tanggapan.
+        </p>
 
         <div
           v-for="rev in currentReviews"
@@ -248,7 +388,7 @@ async function saveEditReview(rev) {
               <div>
                 <strong>{{ rev.author }}</strong>
                 <small>
-                  {{ rev.handle }} · {{ '★'.repeat(rev.rating) }}{{ '☆'.repeat(5 - rev.rating) }} · {{ rev.updated_at }}
+                  <template v-if="rev.handle">{{ rev.handle }} · </template>{{ '★'.repeat(rev.rating) }}{{ '☆'.repeat(5 - rev.rating) }} · {{ rev.updated_at }}
                   <span v-if="rev.is_edited"> (Diedit)</span>
                 </small>
               </div>
@@ -277,9 +417,10 @@ async function saveEditReview(rev) {
                 Ubah isi ulasan
                 <textarea v-model="editingReviewText" maxlength="400" />
               </label>
+              <p v-if="reviewError" class="admin-danger" role="alert">{{ reviewError }}</p>
               <div class="admin-table-actions">
-                <button type="button" class="primary-button" @click="saveEditReview(rev)">
-                  Simpan Perubahan
+                <button type="button" class="primary-button" :disabled="savingEdit" @click="saveEditReview(rev)">
+                  {{ savingEdit ? 'Menyimpan...' : 'Simpan Perubahan' }}
                 </button>
                 <button type="button" class="text-link" @click="cancelEditReview">
                   Batal
@@ -362,11 +503,29 @@ async function saveEditReview(rev) {
       <div class="article-grid">
         <button
           v-for="item in results"
-          :key="item.title"
+          :key="item.id || item.title"
           class="article-card education-lesson"
           @click="openLesson(item)"
         >
-          <img v-if="item.cover" width="400" height="180" class="admin-report-cover" :src="item.cover" alt="" />
+          <div :class="`article-art ${item.visual.type}`">
+            <template v-if="item.visual.type === 'aqi'">
+              <span class="art-mini">AIR QUALITY INDEX</span>
+              <span class="art-aqi">AQI<span>?</span></span>
+              <div class="art-scale"><i /><i /><i /><i /><i /></div>
+            </template>
+            <template v-else-if="item.visual.type === 'mask'">
+              <AppIcon name="mask" :size="95" />
+              <span class="art-caption">BREATHE SAFER.</span>
+              <div class="art-orbit" />
+            </template>
+            <template v-else>
+              <img :src="item.visual.cover" :alt="item.title" loading="lazy" />
+              <span class="photo-credit">PoluSee Edukasi</span>
+            </template>
+            <span class="article-arrow">
+              <AppIcon name="arrow" :size="20" />
+            </span>
+          </div>
           <div class="education-lesson-top">
             <span class="eyebrow">{{ item.topic.toUpperCase() }}</span>
             <span aria-hidden="true">↗</span>

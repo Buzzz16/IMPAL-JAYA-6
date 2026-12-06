@@ -58,7 +58,6 @@ export async function getRealtimeAQI(req, res) {
     console.error('[AQI Controller Error]:', err.message);
     return res.status(500).json({
       message: 'Gagal memuat data kualitas udara.',
-      error: err.message,
     });
   }
 }
@@ -73,9 +72,9 @@ export async function getStationsAQI(req, res) {
       stations,
     });
   } catch (err) {
+    console.error('[AQI Stations Error]:', err.message);
     return res.status(500).json({
       message: 'Gagal memuat daftar stasiun titik pantau.',
-      error: err.message,
     });
   }
 }
@@ -88,9 +87,9 @@ export async function getHistoryAQI(req, res) {
     const history = await getLiveHistoryAQI(lokasi, rentang);
     return res.status(200).json(history);
   } catch (err) {
+    console.error('[AQI History Error]:', err.message);
     return res.status(500).json({
       message: 'Gagal memuat riwayat AQI.',
-      error: err.message,
     });
   }
 }
@@ -106,9 +105,9 @@ export async function getCitiesList(req, res) {
       cities,
     });
   } catch (err) {
+    console.error('[AQI Cities Error]:', err.message);
     return res.status(500).json({
       message: 'Gagal memuat daftar kota.',
-      error: err.message,
     });
   }
 }

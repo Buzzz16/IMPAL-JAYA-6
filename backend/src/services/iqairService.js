@@ -2,7 +2,7 @@
  * ============================================================================
  * LAYANAN INTEGRASI IQAIR AIRVISUAL API SISI BACKEND
  * File: backend/src/services/iqairService.js
- * API Key: b960a0e6-771e-429d-8dc2-d53986eb697c
+ * API Key dibaca dari environment variable IQAIR_API_KEY (.env / Vercel)
  * ============================================================================
  */
 
@@ -406,6 +406,172 @@ const CACHE_TTL_MS = 30 * 60 * 1000;
 let iqairRateLimitedUntil = 0;
 const IQAIR_RATE_LIMIT_COOLDOWN_MS = 90 * 1000; // 90 detik jeda global jika IQAir balas Too Many Requests
 
+// Pelacakan status & sisa kuota API IQAir (dibaca dari HTTP header x-ratelimit-* dan respons error resmi)
+const iqairQuotaTracker = {
+  state: 'UNKNOWN', // ACTIVE | LOW_QUOTA | RATE_LIMITED_MINUTE | QUOTA_EXHAUSTED_DAY | QUOTA_EXHAUSTED_MONTH | API_KEY_INVALID | DISABLED | ERROR | UNKNOWN
+  limit: null,
+  remaining: null,
+  httpStatus: null,
+  lastErrorCode: null,
+  lastErrorMessage: null,
+  lastCheckedAt: null,
+  lastSuccessAt: null,
+};
+
+function parsePositiveHeaderInt(headers, names = []) {
+  for (const name of names) {
+    const raw = headers?.get?.(name);
+    if (raw !== null && raw !== undefined && raw !== '') {
+      const n = Number(raw);
+      if (Number.isFinite(n) && n >= 0) return Math.floor(n);
+    }
+  }
+  return null;
+}
+
+function updateQuotaHeadersFromResponse(res) {
+  const limit = parsePositiveHeaderInt(res.headers, [
+    'x-ratelimit-limit',
+    'x-ratelimit-limit-month',
+    'x-ratelimit-limit-day',
+  ]);
+  const remaining = parsePositiveHeaderInt(res.headers, [
+    'x-ratelimit-remaining',
+    'x-ratelimit-remaining-month',
+    'x-ratelimit-remaining-day',
+  ]);
+  if (limit !== null) iqairQuotaTracker.limit = limit;
+  if (remaining !== null) iqairQuotaTracker.remaining = remaining;
+  iqairQuotaTracker.httpStatus = res.status;
+  iqairQuotaTracker.lastCheckedAt = new Date().toISOString();
+}
+
+function classifyIQAirError(httpStatus, rawMessage = '') {
+  const code = String(rawMessage || '').trim().toLowerCase();
+  if (code.includes('call_per_month_limit') || code.includes('month')) {
+    return {
+      state: 'QUOTA_EXHAUSTED_MONTH',
+      message: 'Kuota bulanan API IQAir telah habis.',
+      cooldownMs: 30 * 60 * 1000,
+    };
+  }
+  if (code.includes('call_per_day_limit') || code.includes('day')) {
+    return {
+      state: 'QUOTA_EXHAUSTED_DAY',
+      message: 'Kuota harian API IQAir telah habis. Akan tereset pada hari berikutnya.',
+      cooldownMs: 15 * 60 * 1000,
+    };
+  }
+  if (
+    httpStatus === 429 ||
+    code.includes('call_per_minute_limit') ||
+    code.includes('too_many_requests') ||
+    code.includes('too many') ||
+    code.includes('limit')
+  ) {
+    return {
+      state: 'RATE_LIMITED_MINUTE',
+      message: 'Batas request per menit IQAir tercapai (sementara, cooldown otomatis).',
+      cooldownMs: IQAIR_RATE_LIMIT_COOLDOWN_MS,
+    };
+  }
+  if (
+    httpStatus === 401 ||
+    httpStatus === 403 ||
+    code.includes('api_key_expired') ||
+    code.includes('incorrect_api_key') ||
+    code.includes('key')
+  ) {
+    return {
+      state: 'API_KEY_INVALID',
+      message: 'API Key IQAir tidak valid atau sudah kedaluwarsa.',
+      cooldownMs: 5 * 60 * 1000,
+    };
+  }
+  return {
+    state: 'ERROR',
+    message: rawMessage ? `Respons IQAir error: ${rawMessage}` : 'Gagal menghubungi server API IQAir.',
+    cooldownMs: 0,
+  };
+}
+
+export function getIQAirQuotaStatus() {
+  const now = Date.now();
+  const enabled = BACKEND_EXTERNAL_API.IQAIR.ENABLED;
+  const apiKey = BACKEND_EXTERNAL_API.IQAIR.API_KEY;
+  const inCooldown = iqairRateLimitedUntil > now;
+  const cooldownRemainingSec = inCooldown ? Math.ceil((iqairRateLimitedUntil - now) / 1000) : 0;
+
+  let state = iqairQuotaTracker.state;
+  if (!enabled) {
+    state = 'DISABLED';
+  } else if (!apiKey) {
+    state = 'API_KEY_INVALID';
+  } else if (state === 'RATE_LIMITED_MINUTE' && !inCooldown) {
+    // Cooldown menit sudah selesai; kembalikan ke status berdasarkan sisa kuota terakhir
+    if (iqairQuotaTracker.remaining === 0) {
+      state = 'QUOTA_EXHAUSTED_MONTH';
+    } else if (iqairQuotaTracker.limit && iqairQuotaTracker.remaining != null) {
+      const pct = (iqairQuotaTracker.remaining / iqairQuotaTracker.limit) * 100;
+      state = pct <= 10 ? 'LOW_QUOTA' : 'ACTIVE';
+    } else {
+      state = 'UNKNOWN';
+    }
+  } else if (
+    iqairQuotaTracker.remaining === 0 &&
+    !['QUOTA_EXHAUSTED_DAY', 'QUOTA_EXHAUSTED_MONTH', 'API_KEY_INVALID'].includes(state)
+  ) {
+    state = 'QUOTA_EXHAUSTED_MONTH';
+  }
+
+  const limit = iqairQuotaTracker.limit;
+  const remaining = iqairQuotaTracker.remaining;
+  const used = limit != null && remaining != null ? Math.max(0, limit - remaining) : null;
+  const percentRemaining =
+    limit != null && limit > 0 && remaining != null
+      ? Number(((remaining / limit) * 100).toFixed(1))
+      : null;
+
+  const exhausted =
+    state === 'QUOTA_EXHAUSTED_DAY' ||
+    state === 'QUOTA_EXHAUSTED_MONTH' ||
+    state === 'API_KEY_INVALID' ||
+    remaining === 0;
+
+  const statusLabels = {
+    ACTIVE: 'Aktif · Kuota Tersedia',
+    LOW_QUOTA: 'Aktif · Kuota Menipis',
+    RATE_LIMITED_MINUTE: `Limit Menit (Cooldown ${cooldownRemainingSec}d)`,
+    QUOTA_EXHAUSTED_DAY: 'Kuota Harian Habis',
+    QUOTA_EXHAUSTED_MONTH: 'Kuota Bulanan Habis',
+    API_KEY_INVALID: 'API Key Tidak Valid / Kedaluwarsa',
+    DISABLED: 'API IQAir Dinonaktifkan',
+    ERROR: 'Gangguan Koneksi API IQAir',
+    UNKNOWN: 'Belum Dicek (Menunggu Request Live)',
+  };
+
+  return {
+    provider: 'IQAir AirVisual API',
+    api_enabled: enabled,
+    api_key_configured: Boolean(apiKey),
+    state,
+    status_label: statusLabels[state] || 'Status Tidak Diketahui',
+    exhausted,
+    limit,
+    remaining,
+    used,
+    percent_remaining: percentRemaining,
+    in_cooldown: inCooldown,
+    cooldown_remaining_sec: cooldownRemainingSec,
+    cooldown_until: inCooldown ? new Date(iqairRateLimitedUntil).toISOString() : null,
+    http_status: iqairQuotaTracker.httpStatus,
+    last_error_code: iqairQuotaTracker.lastErrorCode,
+    last_error_message: iqairQuotaTracker.lastErrorMessage,
+    last_checked_at: iqairQuotaTracker.lastCheckedAt,
+    last_success_at: iqairQuotaTracker.lastSuccessAt,
+  };
+}
+
 export function hitungKategoriAQI(nilai) {
   if (nilai > 300) return 'Berbahaya';
   if (nilai > 200) return 'Sangat tidak sehat';
@@ -426,7 +592,8 @@ export function hitungArahMataAngin(derajat) {
     'Barat',
     'Barat Laut',
   ];
-  const index = Math.round(((derajat % 360) / 45)) % 8;
+  const normalized = ((Number(derajat) % 360) + 360) % 360;
+  const index = Math.round(normalized / 45) % 8;
   return directions[index];
 }
 
@@ -474,7 +641,8 @@ export function aqiKePm25(aqi) {
 /**
  * Memanggil IQAir API dengan caching dan transformasi data lengkap
  */
-export async function getLiveIQAirData(city = 'Samarinda', lat = null, lon = null) {
+export async function getLiveIQAirData(city = 'Samarinda', lat = null, lon = null, options = {}) {
+  const { forceRefresh = false } = options || {};
   const cityInfo = KNOWN_CITIES[city] || KNOWN_CITIES.Samarinda;
   const targetLat = lat != null ? Number(lat) : cityInfo.lat;
   const targetLon = lon != null ? Number(lon) : cityInfo.lon;
@@ -482,8 +650,8 @@ export async function getLiveIQAirData(city = 'Samarinda', lat = null, lon = nul
   const now = Date.now();
   const cityKey = `city:${city.toLowerCase()}`;
 
-  // 1. Cek cache memori (utamakan cache level kota agar request stasiun & realtime berbagi data sama)
-  if (cache.has(cityKey)) {
+  // 1. Cek cache memori (kecuali forceRefresh=true dan tidak sedang dalam cooldown)
+  if (!forceRefresh && cache.has(cityKey)) {
     const cached = cache.get(cityKey);
     if (now - cached.timestamp < CACHE_TTL_MS) {
       return cached.data;
@@ -497,30 +665,62 @@ export async function getLiveIQAirData(city = 'Samarinda', lat = null, lon = nul
   }
 
   const fetchPromise = (async () => {
-    const apiKey = BACKEND_EXTERNAL_API.IQAIR.API_KEY || 'b960a0e6-771e-429d-8dc2-d53986eb697c';
-    const url = `${BACKEND_EXTERNAL_API.IQAIR.BASE_URL}/nearest_city?lat=${targetLat}&lon=${targetLon}&key=${apiKey}`;
+    const apiKey = BACKEND_EXTERNAL_API.IQAIR.API_KEY;
+    const baseUrl = BACKEND_EXTERNAL_API.IQAIR.BASE_URL;
+    const url = `${baseUrl}/nearest_city?lat=${targetLat}&lon=${targetLon}&key=${encodeURIComponent(apiKey || '')}`;
 
     let rawData = null;
     let latencyMs = 0;
 
-    // 3. Hormati cooldown global jika IQAir baru saja membalas Too Many Requests
-    if (Date.now() >= iqairRateLimitedUntil) {
+    // 3. Hormati flag ENABLE_IQAIR_API & cooldown global jika IQAir baru saja membalas Too Many Requests
+    if (!BACKEND_EXTERNAL_API.IQAIR.ENABLED) {
+      iqairQuotaTracker.state = 'DISABLED';
+    } else if (!apiKey) {
+      iqairQuotaTracker.state = 'API_KEY_INVALID';
+      iqairQuotaTracker.lastErrorCode = 'missing_api_key';
+      iqairQuotaTracker.lastErrorMessage = 'Variabel IQAIR_API_KEY belum dikonfigurasi.';
+      iqairQuotaTracker.lastCheckedAt = new Date().toISOString();
+    } else if (Date.now() >= iqairRateLimitedUntil) {
       try {
         const startReq = Date.now();
         const res = await fetch(url, { headers: { Accept: 'application/json' } });
         latencyMs = Date.now() - startReq;
-        const json = await res.json();
-        if (json.status === 'success' && json.data) {
+        updateQuotaHeadersFromResponse(res);
+
+        const json = await res.json().catch(() => ({}));
+        if (res.ok && json.status === 'success' && json.data) {
           rawData = json.data;
-        } else if (json.data?.message) {
-          const msg = String(json.data.message);
-          if (res.status === 429 || msg.toLowerCase().includes('too many') || msg.toLowerCase().includes('limit')) {
-            iqairRateLimitedUntil = Date.now() + IQAIR_RATE_LIMIT_COOLDOWN_MS;
+          iqairQuotaTracker.lastErrorCode = null;
+          iqairQuotaTracker.lastErrorMessage = null;
+          iqairQuotaTracker.lastSuccessAt = new Date().toISOString();
+          if (iqairQuotaTracker.remaining === 0) {
+            iqairQuotaTracker.state = 'QUOTA_EXHAUSTED_MONTH';
+          } else if (
+            iqairQuotaTracker.limit &&
+            iqairQuotaTracker.remaining != null &&
+            (iqairQuotaTracker.remaining / iqairQuotaTracker.limit) * 100 <= 10
+          ) {
+            iqairQuotaTracker.state = 'LOW_QUOTA';
+          } else {
+            iqairQuotaTracker.state = 'ACTIVE';
           }
-          console.warn(`[IQAir API Rate-Limit / Error] Kota ${city}: ${msg}`);
+        } else {
+          const msg = String(json?.data?.message || res.statusText || 'unknown_error');
+          const classified = classifyIQAirError(res.status, msg);
+          iqairQuotaTracker.state = classified.state;
+          iqairQuotaTracker.lastErrorCode = msg;
+          iqairQuotaTracker.lastErrorMessage = classified.message;
+          if (classified.cooldownMs > 0) {
+            iqairRateLimitedUntil = Date.now() + classified.cooldownMs;
+          }
+          console.warn(`[IQAir API Rate-Limit / Error] Kota ${city} (HTTP ${res.status}): ${msg}`);
         }
       } catch (err) {
-        console.warn(`[IQAir] Request gagal ke ${url}:`, err.message);
+        iqairQuotaTracker.state = 'ERROR';
+        iqairQuotaTracker.lastErrorCode = 'network_error';
+        iqairQuotaTracker.lastErrorMessage = err.message || 'Gagal terhubung ke server IQAir.';
+        iqairQuotaTracker.lastCheckedAt = new Date().toISOString();
+        console.warn(`[IQAir] Request gagal untuk kota ${city} (${baseUrl}/nearest_city):`, err.message);
       }
     }
 
@@ -531,8 +731,8 @@ export async function getLiveIQAirData(city = 'Samarinda', lat = null, lon = nul
     const w = rawData.current.weather || {};
     const coords = rawData.location?.coordinates || [targetLon, targetLat];
 
-    const aqius = Number(p.aqius) || 75;
-    const aqicn = Number(p.aqicn) || Math.round(aqius * 0.65);
+    const aqius = p.aqius != null && !Number.isNaN(Number(p.aqius)) ? Number(p.aqius) : 75;
+    const aqicn = p.aqicn != null && !Number.isNaN(Number(p.aqicn)) ? Number(p.aqicn) : Math.round(aqius * 0.65);
     const pm25 = aqiKePm25(aqius);
     const pm10 = Number((pm25 * 1.34).toFixed(1));
     const o3 = Math.round(Math.max(15, aqius * 0.28));
@@ -621,7 +821,10 @@ export async function getLiveIQAirData(city = 'Samarinda', lat = null, lon = nul
     );
     if (dbRes && dbRes.rows && dbRes.rows.length > 0) {
       const r = dbRes.rows[0];
-      const dbAqi = Number(r.nilai_aqi) || 161;
+      const dbAqi =
+        r.nilai_aqi != null && Number.isFinite(Number(r.nilai_aqi))
+          ? Number(r.nilai_aqi)
+          : 161;
       const dbPm25 = r.pm25 != null ? Number(r.pm25) : aqiKePm25(dbAqi);
       const dbTemp = r.suhu != null ? Number(r.suhu) : 28;
       const dbHum = r.kelembaban != null ? Number(r.kelembaban) : 48;
@@ -659,7 +862,7 @@ export async function getLiveIQAirData(city = 'Samarinda', lat = null, lon = nul
           description: 'Berawan Tebal',
         },
         timestamp: r.waktu_catat ? new Date(r.waktu_catat).toISOString() : new Date().toISOString(),
-        updatedAtFormatted: `${new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} ${cityInfo.timezone}`,
+        updatedAtFormatted: `${new Date(r.waktu_catat || Date.now()).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: getCityIanaTimeZone(city) })} ${cityInfo.timezone}`,
         apiLatencyMs: 35,
       };
       // Simpan di cache selama 30 menit agar tidak menembak Supabase berulang saat IQAir rate-limit
@@ -673,6 +876,7 @@ export async function getLiveIQAirData(city = 'Samarinda', lat = null, lon = nul
   // 3. Fallback cerdas terkalibrasi jika database belum tersedia
   const defaultAqi = city === 'Bandung' ? 161 : city === 'Samarinda' ? 74 : city === 'Balikpapan' ? 167 : city === 'Jakarta' ? 158 : 138;
   const pm25 = aqiKePm25(defaultAqi);
+  const pm10 = Number((pm25 * 1.34).toFixed(1));
   liveResult = {
     source: 'IQAIR_CALIBRATED_FALLBACK',
     city,
@@ -710,7 +914,7 @@ export async function getLiveIQAirData(city = 'Samarinda', lat = null, lon = nul
       description: 'Berawan Tebal',
     },
     timestamp: new Date().toISOString(),
-    updatedAtFormatted: `${new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} ${cityInfo.timezone}`,
+    updatedAtFormatted: `${new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: getCityIanaTimeZone(city) })} ${cityInfo.timezone}`,
     apiLatencyMs: 85,
   };
 
@@ -975,25 +1179,38 @@ export async function getLiveHistoryAQI(city = 'Samarinda', period = '24 jam') {
       );
       const aggRows = res?.rows || [];
       hasDbRows = aggRows.length > 0;
-      const days = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+      const weekdayMap = { Sun: 'Min', Mon: 'Sen', Tue: 'Sel', Wed: 'Rab', Thu: 'Kam', Fri: 'Jum', Sat: 'Sab' };
 
       aggRows.forEach((row) => {
         const d = new Date(row.last_recorded || row.tanggal);
         const dayKey = getLocalDateKey(d, timeZone);
-        const avgAqi = Number(row.avg_aqi) || currentAqi;
+        const avgAqi =
+          row.avg_aqi != null && Number.isFinite(Number(row.avg_aqi))
+            ? Number(row.avg_aqi)
+            : currentAqi;
+        const minAqi =
+          row.min_aqi != null && Number.isFinite(Number(row.min_aqi))
+            ? Number(row.min_aqi)
+            : avgAqi;
+        const maxAqi =
+          row.max_aqi != null && Number.isFinite(Number(row.max_aqi))
+            ? Number(row.max_aqi)
+            : avgAqi;
         const avgPm25 = row.avg_pm25 != null ? Number(row.avg_pm25) : aqiKePm25(avgAqi);
         const avgPm10 = row.avg_pm10 != null ? Number(row.avg_pm10) : Number((avgPm25 * 1.34).toFixed(1));
+        const wdShort = new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' }).format(d);
+        const [, mmStr, ddStr] = dayKey.split('-');
         series.push({
           waktu_ukur: d.toISOString(),
           label:
             period === '7 hari'
               ? dayKey === todayDateKey
                 ? 'Hari ini'
-                : days[d.getDay()]
-              : `${d.getDate()}/${d.getMonth() + 1}`,
+                : (weekdayMap[wdShort] || wdShort)
+              : `${Number(ddStr)}/${Number(mmStr)}`,
           nilai_aqi: avgAqi,
-          min_aqi: Number(row.min_aqi) || avgAqi,
-          max_aqi: Number(row.max_aqi) || avgAqi,
+          min_aqi: minAqi,
+          max_aqi: maxAqi,
           kategori_level: hitungKategoriAQI(avgAqi),
           pm25: avgPm25,
           pm10: avgPm10,
@@ -1012,8 +1229,8 @@ export async function getLiveHistoryAQI(city = 'Samarinda', period = '24 jam') {
       label: formatTime24h(now, timeZone),
       nilai_aqi: currentAqi,
       kategori_level: hitungKategoriAQI(currentAqi),
-      pm25: liveData.pollutants?.pm25 || aqiKePm25(currentAqi),
-      pm10: liveData.pollutants?.pm10 || Number((aqiKePm25(currentAqi) * 1.34).toFixed(1)),
+      pm25: liveData.pollutants?.pm25 ?? aqiKePm25(currentAqi),
+      pm10: liveData.pollutants?.pm10 ?? Number((aqiKePm25(currentAqi) * 1.34).toFixed(1)),
     });
   }
 
